@@ -1,0 +1,18 @@
+[Unit]
+# RETIRADO del cableado (ronda 11, 2026-12-21): lo sustituye
+# zenbook-audio-guard.service. Este hook deducía el estado contando mensajes del
+# kernel en una ventana de 90 s y reportó "REPARADO" 3 veces el 19-dic con los
+# amps atascados. Se conserva instalado para rollback:
+#   systemctl disable --now zenbook-audio-guard.service && systemctl enable zenbook-resume-audio.service
+Description=Zenbook Duo - CS35L41 amp repair after resume
+# Ronda 10c: los amps de sonido fallan su encendido (PUP_DONE) al despertar
+# — 226 fallos en nov-2026, incidente de parlantes mudos 2026-11-06.
+# Tras cada resume revisa el kernel log y re-inicializa el driver si hubo fallos.
+After=suspend.target hibernate.target hybrid-sleep.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/resume-audio-repair.sh
+
+[Install]
+WantedBy=suspend.target hibernate.target hybrid-sleep.target

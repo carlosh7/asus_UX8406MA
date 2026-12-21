@@ -27,7 +27,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 echo "== [1/7] Scripts -> $BIN_DIR =="
-CORE_SCRIPTS="duo bk.py fn-lock.py wayland-display-mgr.py fnlock-toggle.sh zenbook-doctor.sh resume-display.sh"
+CORE_SCRIPTS="duo bk.py fn-lock.py wayland-display-mgr.py fnlock-toggle.sh zenbook-doctor.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh"
 SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-usb-net-on.sh"
 ALL_SCRIPTS=$(printf '%s\n%s\n' "$CORE_SCRIPTS" "$SERVICE_SCRIPTS" | tr ' ' '\n' | sort -u)
 for script in $ALL_SCRIPTS; do
@@ -56,12 +56,19 @@ systemctl daemon-reload
 echo "  unidades instaladas (permisos 644)"
 
 echo "== [4/7] Servicios habilitados =="
-SERVICES="zenbook-duo.service brightness-sync.service zenbook-light-monitor.service zenbook-thermal.service zenbook-adaptive-brightness.service zenbook-config.service battery-limit.service zenbook-nightlight.service zenbook-suspend-backlight.service zenbook-resume-display.service zenbook-presleep-light.service mic-boost.service zenbook-bt-keyboard.service"
+SERVICES="zenbook-duo.service brightness-sync.service zenbook-light-monitor.service zenbook-thermal.service zenbook-adaptive-brightness.service zenbook-config.service battery-limit.service zenbook-nightlight.service zenbook-suspend-backlight.service zenbook-resume-display.service zenbook-audio-guard.service zenbook-presleep-light.service mic-boost.service zenbook-bt-keyboard.service"
 for svc in $SERVICES; do
     systemctl enable "$svc" >/dev/null 2>&1 || true
 done
 # auto-display deshabilitado por diseño: duplica al daemon C (M7, ronda 6)
 systemctl disable zenbook-auto-display.service >/dev/null 2>&1 || true
+# Ronda 11: el hook 10c de audio se retira del cableado (lo sustituye el vigía
+# zenbook-audio-guard); dos reparadores tocando los amps a la vez competirían.
+# Script y unidad siguen instalados: rollback = enable + disable del vigía.
+systemctl disable --now zenbook-resume-audio.service >/dev/null 2>&1 || true
+# Vigía nuevo: arrancar ya (enable solo crea el enlace; el bucle de [5/7]
+# reinicia únicamente lo que ya estaba activo)
+systemctl enable --now zenbook-audio-guard.service >/dev/null 2>&1 || true
 # Doctor: auto-validación/reparación periódica
 systemctl enable --now zenbook-doctor.timer >/dev/null 2>&1 || true
 echo "  servicios habilitados (auto-display deshabilitado: duplica al daemon C)"

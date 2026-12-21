@@ -50,6 +50,7 @@ Gestiona la posición de monitores externos en Wayland:
 ```bash
 audio-diagnose.sh    # Diagnóstico completo de audio
 audio-calibrate.sh   # Calibración de audio y amplificadores
+audio-amp-guard.sh status   # Último veredicto del vigía de amplificadores (ronda 11)
 ```
 
 ### WiFi
@@ -144,6 +145,19 @@ systemctl status zenbook-duo  # Verificar que el daemon esté corriendo
 duo sync-backlight    # Sincronizar manualmente
 inotifywait --help    # Verificar que inotify-tools está instalado
 ```
+
+### No hay sonido de los parlantes (sí hay por audífonos/Bluetooth/HDMI)
+Los amplificadores CS35L41 se atascan al despertar. El vigía `zenbook-audio-guard`
+lo prueba de verdad (reproduce 1 s de silencio) al arrancar y tras cada fallo, y
+avisa si no puede recuperarlos. Comprueba y recupera:
+```bash
+audio-amp-guard.sh status              # OK / ATASCADO / sin veredicto
+journalctl -t amp-guard -b             # qué hizo el vigía
+sudo audio-amp-guard.sh recover --tone # prueba + reintento seguro + tono de confirmación
+```
+Si el veredicto es `ATASCADO`, el software no puede curarlo: **apaga del todo**
+(`systemctl poweroff`, no reiniciar), espera 10 s y enciende. Detalle en
+`docs/TROUBLESHOOTING.md` → Audio.
 
 ### El sonido suena mal
 ```bash

@@ -300,7 +300,7 @@ for script in $CORE_SCRIPTS; do
 done
 
 # Service scripts
-SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh fnlock-toggle.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-doctor.sh resume-display.sh zenbook-usb-net-on.sh"
+SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh fnlock-toggle.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-doctor.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh zenbook-usb-net-on.sh"
 for script in $SERVICE_SCRIPTS; do
     if [ -f "$REPO_DIR/scripts/$script" ]; then
         cp "$REPO_DIR/scripts/$script" "$BIN_DIR/"
@@ -468,11 +468,16 @@ systemctl daemon-reload
 # NOTA (M7, ronda 6): zenbook-auto-display NO se habilita — duplica al daemon C
 # (ambos monitorean el teclado y aplican duo top/both: carrera). La unidad se
 # instala por si se quiere usar manualmente.
-SERVICES="zenbook-duo.service brightness-sync.service zenbook-light-monitor.service zenbook-thermal.service zenbook-adaptive-brightness.service zenbook-config.service battery-limit.service zenbook-nightlight.service zenbook-suspend-backlight.service zenbook-resume-display.service zenbook-presleep-light.service mic-boost.service zenbook-bt-keyboard.service"
+# Ronda 11: zenbook-resume-audio.service NO se habilita — lo sustituye
+# zenbook-audio-guard.service (prueba real + escalera). El script y la unidad se
+# instalan para rollback (enable manual).
+SERVICES="zenbook-duo.service brightness-sync.service zenbook-light-monitor.service zenbook-thermal.service zenbook-adaptive-brightness.service zenbook-config.service battery-limit.service zenbook-nightlight.service zenbook-suspend-backlight.service zenbook-resume-display.service zenbook-audio-guard.service zenbook-presleep-light.service mic-boost.service zenbook-bt-keyboard.service"
 for svc in $SERVICES; do
     systemctl enable "$svc" 2>/dev/null && echo "  Enabled: $svc" || echo "  WARNING: Failed to enable $svc"
 done
 systemctl disable zenbook-auto-display.service 2>/dev/null || true
+systemctl disable zenbook-resume-audio.service 2>/dev/null || true
+systemctl start zenbook-audio-guard.service 2>/dev/null && echo "  Started: zenbook-audio-guard.service" || true
 # Doctor: auto-validación/monitoreo/auto-reparación periódica
 systemctl enable --now zenbook-doctor.timer 2>/dev/null && echo "  Enabled: zenbook-doctor.timer (doctor cada 15 min)" || echo "  WARNING: doctor timer no habilitado"
 

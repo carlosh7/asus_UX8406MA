@@ -42,6 +42,7 @@ asus_UX8406MA/
 ├── scripts/amp-enable.sh
 ├── scripts/audio-calibrate.sh
 ├── scripts/audio-diagnose.sh
+├── scripts/audio-amp-guard.sh
 ├── scripts/auto-display.sh
 ├── scripts/bk.py
 ├── scripts/bt-keyboard-mapper.py
@@ -55,6 +56,8 @@ asus_UX8406MA/
 ├── scripts/mic-boost.sh
 ├── scripts/nightlight.sh
 ├── scripts/oled-protect.sh
+├── scripts/resume-audio-repair.sh
+├── scripts/resume-display.sh
 ├── scripts/setup-displays.sh
 ├── scripts/setup-hotkeys.sh
 ├── scripts/setup-touch-wayland.sh
@@ -63,6 +66,14 @@ asus_UX8406MA/
 ├── scripts/start.sh
 ├── scripts/suspend-backlight.sh
 ├── scripts/system-health.sh
+├── scripts/test-adaptive-brightness.sh
+├── scripts/test-audio-amp-guard.sh
+├── scripts/test-bt-mapper-ghost.sh
+├── scripts/test-bt-mapper-user.sh
+├── scripts/test-kb-backlight.sh
+├── scripts/test-resume-audio.sh
+├── scripts/test-resume-display.sh
+├── scripts/test-toggle-bluetooth.sh
 ├── scripts/test_hardware.sh
 ├── scripts/thermal-monitor.sh
 ├── scripts/thermal-stress-test.sh
@@ -76,6 +87,7 @@ asus_UX8406MA/
 ├── scripts/wifi-diagnose.sh
 ├── scripts/zenbook-boot-test.sh
 ├── scripts/zenbook-config.sh
+├── scripts/zenbook-doctor.sh
 ├── scripts/zenbook-health-check.sh
 ├── scripts/zzz-keyboard-light
 ├── .shellcheckrc
@@ -85,12 +97,18 @@ asus_UX8406MA/
 ├── systemd/brightness-sync.service
 ├── systemd/mic-boost.service
 ├── systemd/zenbook-adaptive-brightness.service
+├── systemd/zenbook-audio-guard.service
 ├── systemd/zenbook-auto-display.service
 ├── systemd/zenbook-bt-keyboard.service
 ├── systemd/zenbook-config.service
+├── systemd/zenbook-doctor.service
+├── systemd/zenbook-doctor.timer
 ├── systemd/zenbook-duo.service
 ├── systemd/zenbook-light-monitor.service
 ├── systemd/zenbook-nightlight.service
+├── systemd/zenbook-presleep-light.service
+├── systemd/zenbook-resume-audio.service   (retirado en ronda 11; se conserva para rollback)
+├── systemd/zenbook-resume-display.service
 ├── systemd/zenbook-suspend-backlight.service
 ├── systemd/zenbook-thermal.service
 ├── USAGE.md

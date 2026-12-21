@@ -16,6 +16,8 @@
 #   6. Bindings de hotkeys ausentes           -> setup-hotkeys.sh
 #   7. fnlock-mode corrupto/ausente           -> recrear
 #   8. Doctor timer deshabilitado             -> re-habilitarse
+#   9. Vigía de amps (zenbook-audio-guard)    -> reinicio si está caído; su
+#      veredicto "ATASCADO" solo se registra (curarlo exige apagado completo)
 #
 # Lo que NO hace: tocar hardware no verificado, reinstalar paquetes,
 # ni "arreglar" cosas sin evidencia en el log.
@@ -59,9 +61,11 @@ notify_gui() {
 # NOTA: zenbook-suspend-backlight queda FUERA — es oneshot de resume
 # (WantedBy=suspend.target): "inactive" entre reanudaciones es su estado
 # normal y el doctor lo "reparaba" en cada pasada (falso positivo, ronda 7).
+# NOTA (ronda 11): zenbook-resume-audio también queda FUERA (retirado; lo
+# sustituye zenbook-audio-guard, que sí es un servicio permanente).
 MANAGED_UNITS="zenbook-duo brightness-sync zenbook-light-monitor zenbook-thermal \
 zenbook-adaptive-brightness zenbook-config battery-limit zenbook-nightlight \
-mic-boost zenbook-bt-keyboard"
+mic-boost zenbook-bt-keyboard zenbook-audio-guard"
 
 for u in $MANAGED_UNITS; do
     en=$(systemctl is-enabled "$u.service" 2>/dev/null || true)
@@ -154,6 +158,18 @@ if [ ! -s "$CONF_DIR/fnlock-mode" ]; then
     echo 0 > "$CONF_DIR/fnlock-mode" 2>/dev/null \
         && chmod 664 "$CONF_DIR/fnlock-mode" 2>/dev/null \
         && repair "fnlock-mode ausente/vacío -> recreado (multimedia)"
+fi
+
+# --- 8. Amplificadores CS35L41 (ronda 11): SOLO LECTURA ------------------------
+# El vigía (zenbook-audio-guard) prueba de verdad reproduciendo un silencio y
+# deja su veredicto en /run/zenbook-duo/amp-last. Aquí no se prueba ni se toca
+# nada: un atasco que el vigía no pudo curar solo se limpia apagando del todo.
+if [ -r /run/zenbook-duo/amp-last ]; then
+    case "$(cat /run/zenbook-duo/amp-last 2>/dev/null)" in
+        *ATASCADO*)
+            log_msg "ERROR: amps CS35L41 ATASCADOS en este arranque — el vigía no pudo recuperarlos; hace falta apagado completo (no reiniciar). Ver: journalctl -t amp-guard -b" ;;
+        *OK*) : ;;   # sano: nada que decir
+    esac
 fi
 
 # --- Resumen -----------------------------------------------------------------

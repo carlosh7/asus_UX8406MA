@@ -358,3 +358,142 @@ originales en `config/tlp/01-zenbook.conf` (quedaron documentadas).
 
 Nota: los picos de 97-100°C durante compilaciones del agente (whisper-rs)
 son trabajo real — la ventilación responde correctamente (sin throttling).
+
+---
+
+## ✅ Ronda 10c (2026-11-23) — audio: inventario de ahorro de energía + reparación al despertar
+
+Detalle y tabla completa en `AUDIT_REPORT.md` §15.6. Ejecutado y validado:
+
+| Item | Estado |
+|---|---|
+| Inventario de mecanismos de ahorro + fallos históricos de resume | ✅ hecho (amps = único fallador grave: 226 PUP en nov) |
+| `SOUND_POWER_SAVE_ON_AC=0` (lista fantasma de dispositivos) | ✅ repo, pendiente deploy |
+| `zenbook-resume-audio` (auto-reparación de amps al despertar, con reintento + notificación) | ✅ repo, `test-resume-audio.sh` **9/9 PASS**, pendiente deploy |
+| Experimento PSR | ✅ **VEREDICTO ÉXITO** (24 días, 9 tomas, 0 Atomic en 5 boots) — veredicto en docs/GPU-EXPERIMENT-PSR.md; commit pendiente |
+
+**Despliegue** (ventana sudo del usuario):
+```bash
+sudo ./scripts/deploy.sh
+```
+**Prueba de fuego en vivo tras el deploy**: suspender 1 vez → despertar → verificar
+sonido (amp reparado auto si falló) + pantallas + WiFi + teclado. El agente corre el
+checklist post-resume desde la sesión.
+
+Pendiente abierto: si reaparece lista fantasma en BATERÍA → evaluar
+`SOUND_POWER_SAVE_ON_BAT=0` (coste: autonomía).
+
+---
+
+## 🔧 Ronda 11 (2026-12-21) — Bluetooth y audio muertos al volver de varios días
+
+Detalle y evidencia en `AUDIT_REPORT.md` §16 y `docs/SWEEP-2026-12-21.md`.
+
+| Item | Estado |
+|---|---|
+| Bluetooth desbloqueado en vivo (`rfkill unblock` + `power on` → `Powered: yes`) | ✅ hecho 21-dic 14:36 |
+| F10 fantasma: ventana de gracia en el mapper + script conmutador | ✅ repo, `test-bt-mapper-ghost.sh` **20/20**, `test-toggle-bluetooth.sh` **12/12** — **desplegado 21-dic 15:30, activo tras el arranque en frío** |
+| `zenbook-audio-guard` (prueba real + vigía + escalera segura) sustituye al hook 10c | ✅ repo, `test-audio-amp-guard.sh` **85/85** — **desplegado; 1.ª prueba real 15:32:58: OK sin intervención** |
+| `amp-enable.sh` por nombre; doctor lee el veredicto del vigía; uninstall cubre ambas unidades | ✅ desplegado 21-dic 15:30 (5/5 scripts idénticos al repo por sha256) |
+| Bancos de la ronda | ✅ resume-audio 9/9 · resume-display 8/8 (ahora hermético) · kb-backlight 6/6 · adaptive 13/13 · mapper-usuario 5/5 |
+| Parlantes hoy | ✅ **Recuperados con el apagado completo** (21-dic 15:31): arranque en frío con 0 fallos de encendido, `PRUEBA: OK`, firmware en `on`, sonido de prueba reproducido |
+
+### Pasos del dueño — HECHOS el 21-dic
+✅ Despliegue 15:30:08 → `System Power Off` 15:31:03 → arranque 15:31:43 →
+`PRUEBA: OK` 15:32:58 → WirePlumber `core-dump` = 0. Pasos originales, por si hay
+que repetirlos en otro equipo:
+1. `sudo /home/jim/repos/asus_UX8406MA/scripts/deploy.sh`
+2. Guardar el trabajo y **apagar del todo** (no reiniciar): `systemctl poweroff`.
+   Con el equipo apagado: desconectar el cargador, mantener el botón de encendido
+   15-20 s (reset del controlador embebido), esperar 10 s, conectar y encender.
+3. Tras arrancar: `journalctl -t amp-guard -b` debe mostrar `PRUEBA: OK` hacia el
+   segundo 60 (o `audio-amp-guard.sh status`), y debe oírse sonido real. Además
+   `journalctl --user -u wireplumber -b | grep -c core-dump` debe dar `0`.
+
+### P0 — tras el apagado
+- [x] Verificar el veredicto del vigía tras el arranque en frío. **Hecho 21-dic
+  15:35**: `PRUEBA: OK` hacia el segundo 75, `CS35L41_PUP_DONE_MASK` = 0 en todo
+  el arranque, WirePlumber sin caídas, doctor limpio. (Si alguna vez siguiera
+  `ATASCADO` después de un apagado completo: incidencia en el bug 221161 con la
+  firma de §16.2 y valorar servicio técnico.)
+- [x] Confirmación de oído del dueño y **prueba suspend → resume** con el mapper
+  nuevo. **Hecho 21-dic 15:42**: audio confirmado de oído; tras 141 s dormido el
+  mapper ignoró 5 teclas en la ventana de gracia (15:42:23–25), el conmutador no
+  se ejecutó, 0 bloqueos de rfkill, Bluetooth encendido; prueba real de amps tras
+  el despertar: `PRUEBA: OK` (0 fallos).
+
+### P1
+- [ ] Luz verde para el **commit** del bundle (ronda 10c + ronda 11).
+
+### P2 — decisiones del dueño
+- [ ] **Hibernación**: hoy no es viable (swap 8 GB < 30 GB de RAM, sin `resume=`;
+  0 hibernaciones en el journal). Habilitarla pide un swapfile ≥ RAM (~32 GB; `/`
+  tiene 119 GB libres), `resume=`/`resume_offset` en GRUB e initramfs. Sería
+  además una vía de recuperar los amps sin cerrar la sesión (un equipo HP con el
+  mismo chip lo reporta). Requiere ventana con sudo y el protocolo de GRUB.
+- [ ] Deriva repo↔host: traer `99-zenbook-npu.rules` al repo (o retirarla del
+  host) y quitar del host `test-adaptive-brightness.sh`.
+- [x] Actualizaciones pendientes: **hechas por el dueño el 21-dic 15:35** (krb5 +
+  snaps); verificado sin pendientes ni `reboot-required`.
+- [ ] Doble camino F7/F10/F11 (mapper + atajos de GNOME `custom1/2`): decidir si
+  los atajos se retiran y esas teclas quedan solo en el mapper.
+
+### P3
+- [ ] Vigilar `journalctl -t zenbook-bt-toggle` y `EV_KEY … soltada` del mapper
+  para caracterizar la F10 fantasma (¿hay suelta? ¿cuánto dura?).
+- [ ] `/` al 85 %: limpieza de disco (el diario ocupa 2,4 GB).
+- [ ] `apport-autoreport.service` en `failed`: el reporte de choque de WirePlumber
+  (`/var/crash/_usr_bin_wireplumber.1000.crash`) no se pudo subir. Decidir si se
+  conserva como evidencia o se borra.
+
+---
+
+## 🔧 Ronda 12 (2026-12-21) — Revisión de robustez (AUDIT §17)
+
+**Estado: revisión hecha; arreglos SIN tocar** (esperando luz verde del dueño).
+Los números remiten a la tabla 17.1 de `AUDIT_REPORT.md`.
+
+### Paso 0 — antes de tocar código
+- [ ] Commit de la ronda 10c + 11 (26 archivos), para que la historia quede limpia.
+
+### Fase A — arreglos pequeños, cada uno con su prueba
+- [ ] A1 traductor: proteger la llamada a `fn-lock.py` (try/except + registro) y que
+  `run_as_session_user` no use `sudo -u` cuando ya es ese usuario.
+- [ ] A2 `install.sh`: copiar también `*.timer`.
+- [ ] A3 micrófono: esperar a que exista PipeWire (reintentos acotados) o moverlo a
+  una unidad de usuario; lo mismo para la luz nocturna (B1).
+- [ ] M1 quitar `zenbook-bt-keyboard` de la lista de `User=` de `install.sh`.
+- [ ] M2/M3 `make install` no pisa la config existente (instalar como `.dist`);
+  `zenbook-config.sh` usa su propio archivo.
+- [ ] M4 `toggle-bluetooth.sh`: comprobar el estado real tras conmutar y avisar si no
+  cambió (banco 12/12 + casos nuevos).
+- [ ] M5 `audio-calibrate.sh`: controles y nodos de PipeWire por nombre.
+- [ ] M6 `brightness-sync`: `Restart=always` y salir con error si `inotifywait` falla.
+- [ ] M9 quitar `\|\| echo "0"` tras `grep -c` (2 sitios).
+- [ ] M10 vigía: candado en carpeta escribible cuando no es root (o aviso claro).
+- [ ] B7 `uninstall.sh`: borrar el timer. B8 copiar del repo las reglas udev de
+  teclado y NPU.
+
+### Fase B — robustez ante el kernel
+- [ ] M7 TLP: teclado y Bluetooth en `USB_DENYLIST` (o `USB_EXCLUDE_BT=1`). Antes,
+  prueba en vivo: desconectar el cargador 10 s y mirar `tlp-stat -u`.
+- [ ] M8 térmica / brillo adaptativo / luz del teclado: re-resolver rutas y avisar en
+  el diario si falta el sensor.
+- [ ] M11 regla de sudo de brillo con comodín de directorio.
+- [ ] M12 `setup-touch-x11.sh`: corregir el mapeo (o retirarlo a favor de
+  `config/99-touchscreen.conf`).
+- [ ] B2 `oled-protect.sh`: `idle-delay` real con el entorno de sesión, o retirarlo.
+- [ ] B3 `weekly-maintenance.sh`: sin dependencia de snapd, `disabled\|desactivado`,
+  sin `autoremove` de kernels.
+- [ ] B4 `bk.py`: validar el `gatt.write`, caché en `/run`.
+- [ ] B5 teclado Bluetooth en la retroiluminación · B9 demonio en C (error ≠
+  "quitado", revisar `fclose`) · B10 diagnóstico WiFi con `journalctl -k`.
+
+### Fase C — mejoras y decisiones
+- [ ] Traductor sin `evtest` (leer `/dev/input` directo).
+- [ ] Vigía: patrón ampliado y/o prueba tras cada despertar; sesión correcta.
+- [ ] Traductor: registrar código y pulsada/soltada de las teclas ignoradas.
+- [ ] Doctor: archivo "lo apagué a propósito".
+- [ ] `intel_backlight` dinámico.
+- [ ] Decisión: plantilla de reinicio automático a las 02:00 (recomendado: apagada).
+- [ ] Decisión: `autoremove` semanal del kernel de respaldo.

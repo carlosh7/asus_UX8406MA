@@ -1,0 +1,21 @@
+[Unit]
+Description=Zenbook Duo - CS35L41 amp guard (prueba real + escalera de recuperación)
+# Ronda 11 (2026-12-21). Sustituye a zenbook-resume-audio.service (retirado, se
+# conserva para rollback). El hook 10c deducía el estado contando mensajes del
+# kernel en una ventana de 3 s tras despertar y llegó a reportar "REPARADO" con
+# los amps atascados. Este vigía PRUEBA de verdad (1 s de silencio directo por
+# ALSA) al arrancar y tras cada fallo de encendido, y aplica una escalera
+# verificada peldaño a peldaño. Trabajo: journal -t amp-guard
+After=sound.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/audio-amp-guard.sh watch
+Restart=always
+RestartSec=30
+# El script ya registra todo vía logger (tag amp-guard); stdout/stderr irían duplicados
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

@@ -22,6 +22,10 @@ Optimizado para **GNOME (X11/Wayland)** en Ubuntu/Debian/Arch; kernel recomendad
   trackear la identidad del dispositivo a través de reconexiones, no confiar en el nombre del nodo.
 - Los servicios systemd NO deben depender de `DBUS_SESSION_BUS_ADDRESS` del root (rompe el
   contexto de sesión de usuario).
+- **Alcance** (orden del dueño, 2026-12-21): este repo es SOLO para que el hardware del
+  UX8406MA funcione en Ubuntu. Lo que un barrido encuentre de otros proyectos (servicios,
+  unidades, procesos) no se registra en `AUDIT_REPORT.md` ni en `ACTION_PLAN.md` y no se
+  toca desde aquí: se reporta al dueño en el chat y se arregla en su propio repo.
 
 ## Auditoría 2026-08
 - `AUDIT_REPORT.md`: estado real, vulnerabilidades y bugs conocidos del proyecto.

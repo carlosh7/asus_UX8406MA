@@ -20,9 +20,20 @@ DEVICE_NAME = "ASUS Zenbook Duo Keyboard"
 BUILTIN_KEYBOARD_NAME = "AT Translated Set 2 keyboard"   # teclado integrado laptop
 RESCAN_EVERY = 10          # segundos entre re-escaneos si hay nodos vivos
 IDLE_RESCAN = 2            # segundos si no hay nodos vivos
+RESUME_GRACE = 12          # s ignorando teclas del Zenbook tras despertar
+LID_GRACE = 10             # s ignorando teclas del Zenbook tras abrir la tapa
 
 # Estado global para combo Super+Esc (alternar personalidad de la fila)
 _super_down = False
+
+# Ventana de gracia (ronda 11): 2-3 s después de despertar con la tapa
+# abriéndose, el teclado suelta una F10 fantasma (2-nov 16:04:24 y 21-dic
+# 14:13:04 en el journal → "Lid opened" + "suspend exit" → EV_KEY 68 →
+# Bluetooth apagado). El filtro de tapa cerrada (ronda 8c) no la pilla porque
+# llega con la tapa YA abierta.
+_grace_until = 0.0         # time.monotonic() hasta el que se ignoran
+_lid_was_closed = None
+_suspend_total = None      # BOOTTIME − MONOTONIC: crece en cada suspensión
 
 # ABS_MISC value -> función (teclas multimedia por enlace USB)
 KEYCODE_MAP = {
@@ -228,7 +239,17 @@ def display_toggle():
 def bt_toggle():
     r = subprocess.run(["/usr/local/bin/toggle-bluetooth.sh"],
                        capture_output=True, text=True)
-    log(f"  bluetooth: {r.stdout.strip() or r.stderr.strip()}")
+    lines = r.stdout.strip().splitlines()
+    state = lines[-1].strip() if lines else (r.stderr.strip() or "sin respuesta")
+    log(f"  bluetooth: {state}")
+    # Aviso visual como el resto de hotkeys. El script corre como root sin bus de
+    # sesión (su propio notify-send moría con getpwuid_r), así que lo manda el mapper.
+    if state in ("estado=on", "estado=off"):
+        on = state == "estado=on"
+        run_as_session_user(
+            "notify-send -t 1500 -a 'Zenbook Duo' "
+            f"-i {'bluetooth-active' if on else 'bluetooth-offline'} "
+            f"'Bluetooth: {'Activado' if on else 'Desactivado'}'")
 
 
 def nightlight():
@@ -287,6 +308,47 @@ def lid_closed():
     return False
 
 
+def _suspend_seconds():
+    """Tiempo dormido desde el arranque: BOOTTIME avanza durante la suspensión,
+    MONOTONIC no. Su diferencia crece justo al despertar."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+
+def note_environment():
+    """Actualiza la ventana de gracia: se abre la tapa o se acaba de despertar.
+    Se llama en cada vuelta del bucle principal (≤1 s de granularidad)."""
+    global _grace_until, _lid_was_closed, _suspend_total
+
+    closed = lid_closed()
+    if _lid_was_closed is True and not closed:
+        _grace_until = max(_grace_until, time.monotonic() + LID_GRACE)
+        log(f"  tapa abierta: teclas del Zenbook ignoradas {LID_GRACE}s")
+    _lid_was_closed = closed
+
+    total = _suspend_seconds()
+    if _suspend_total is not None and total - _suspend_total > 1.0:
+        _grace_until = max(_grace_until, time.monotonic() + RESUME_GRACE)
+        log(f"  despertar detectado ({total - _suspend_total:.0f}s dormido): "
+            f"teclas del Zenbook ignoradas {RESUME_GRACE}s")
+    _suspend_total = total
+
+
+def in_grace():
+    return time.monotonic() < _grace_until
+
+
+def zenbook_keys_ignored():
+    """Teclas del Zenbook que no deben ejecutar nada: con la tapa cerrada
+    (ronda 8c) o dentro de la ventana de gracia tras despertar/abrir tapa
+    (ronda 11). Deja rastro solo en el segundo caso, que es el fantasma."""
+    if lid_closed():
+        return True
+    if in_grace():
+        log("  tecla del Zenbook IGNORADA: ventana de gracia tras despertar/abrir tapa")
+        return True
+    return False
+
+
 def parse_line(line, node):
     global _super_down
     zenbook_node = node in ZENBOOK_NODES
@@ -298,7 +360,7 @@ def parse_line(line, node):
 
     # Teclas multimedia (USB/BT): eventos ABS_MISC del fabricante
     if zenbook_node and "ABS_MISC" in line and "value" in line:
-        if lid_closed():
+        if zenbook_keys_ignored():
             return
         try:
             value = int(line.split("value")[1].strip())
@@ -316,8 +378,14 @@ def parse_line(line, node):
         return
 
     # Fila de función: EV_KEY estándar en pulsación (solo teclado desacoplable)
+    # Rastro de las sueltas de la fila F: para caracterizar teclas fantasma
+    if zenbook_node and "EV_KEY" in line and "value 0" in line:
+        for code in EVKEY_MAP:
+            if f"code {code} (" in line:
+                log(f"EV_KEY {code} soltada")
+                return
     if zenbook_node and "EV_KEY" in line and "value 1" in line:
-        if lid_closed():
+        if zenbook_keys_ignored():
             return
         for tcode, fkey in SUPER_TRANSLATE_EVKEY.items():
             if _super_down and f"code {tcode} (" in line:
@@ -344,6 +412,7 @@ def main():
         # La fila superior pierde su inicialización cuando el teclado duerme:
         # reenviar el reporte periódicamente la mantiene siempre operativa.
         now = time.time()
+        note_environment()
         if now - last_row_init >= 60:
             init_row_on_connect()
             last_row_init = now

@@ -57,6 +57,36 @@ zenbook-health-check.sh   # reports PUP_DONE errors as a hard failure
 audio-diagnose.sh         # CS35L41 section reports power-up timeouts
 ```
 
+**Since round 11 (2026-12-21) — the amp guard checks this for real**:
+```bash
+audio-amp-guard.sh status    # last verdict of this boot: OK / ATASCADO / sin veredicto
+sudo audio-amp-guard.sh recover --tone   # real probe + safe ladder + audible confirmation
+journalctl -t amp-guard -b   # what the guard did (probe at ~60 s after boot, and after each failure)
+```
+`zenbook-audio-guard.service` runs continuously. It plays 1 s of silence directly
+through ALSA and counts fresh `PUP_DONE` errors: that is the only trustworthy
+test, because the amps only try to power up when something plays (a quiet machine
+looks "healthy" in the log while being dead). If the card is busy it pauses the
+user's audio for a few seconds (sockets first) and resumes it afterwards.
+
+Measured on this unit (round 11): the stuck state appears on a **resume**, and
+survives the driver's hardware reset ("Asserting Reset"), firmware reload,
+unbind/bind of the amps and a **warm reboot**. What the guard can do by software
+(rebind the amps) has never cured it. Do NOT try to force it with PCI
+remove/rescan of the amps' SPI controller: on kernel 7.0.0-48 the controller does
+not come back until reboot (`sysfs: cannot create duplicate filename
+'/kernel/software_nodes/node3/spi0'`). The only cure observed is the full S5
+power-off above (confirmed 2026-12-21: cold boot → guard `PRUEBA: OK`, 0 PUP
+errors in the whole boot). If the guard reports `ATASCADO` right after a cold boot, open an
+upstream report (bugzilla 221161) with `journalctl -k -b | grep -i cs35l41`.
+
+A side effect seen on this unit (2026-12-21): when the amps fail at resume,
+WirePlumber aborts (`hcontrol.c:933: snd_hctl_elem_get_interface: Assertion
+'obj' failed`) and systemd restarts it on its own. Check with
+`journalctl --user -u wireplumber -b | grep -c core-dump` (0 = healthy). It is a
+consequence of the stuck amps, not a cause; if it recurs after a cold boot with
+`PRUEBA: OK`, report it to WirePlumber instead.
+
 ---
 
 ### Display
@@ -232,6 +262,29 @@ sudo systemctl status zenbook-duo.service
 ---
 
 ### Bluetooth
+
+#### Bluetooth turns itself off after waking up (phantom F10)
+**Problem**: after waking the laptop with the lid opening, Bluetooth is off and
+nobody touched it. `rfkill list bluetooth` shows `Soft blocked: yes` on both
+`asus-bluetooth` and `hci0`.
+
+**Cause**: 2-3 s after resume the Zenbook keyboard emits an F10 that nobody
+pressed (seen 2026-11-02 16:04:24 and 2026-12-21 14:13:04). The mapper maps F10
+to the Bluetooth toggle. Confirmation:
+```bash
+journalctl -b -u zenbook-bt-keyboard | grep -E 'EV_KEY 68|bt_toggle'
+journalctl -b | grep 'rfkill.*block set'
+```
+
+**Fix now** (as the desktop user, no root needed — the session owns `/dev/rfkill`):
+```bash
+rfkill unblock bluetooth && bluetoothctl power on
+```
+
+**Since round 11**: the mapper ignores Zenbook keys for 12 s after a resume and
+10 s after the lid opens, and `toggle-bluetooth.sh` refuses to toggle within 20 s
+of a resume (this also covers the GNOME `custom2` shortcut). Ignored phantoms are
+logged (`tecla del Zenbook IGNORADA`, `journalctl -t zenbook-bt-toggle`).
 
 #### Keyboard not pairing via Bluetooth
 **Problem**: Can't connect keyboard over BT.

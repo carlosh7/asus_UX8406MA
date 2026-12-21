@@ -29,7 +29,14 @@ cat > "$T/bin/touch-remap.sh" <<EOF
 #!/bin/bash
 touch "$T/touch-ran"
 EOF
-chmod +x "$T/bin/lsusb" "$T/bin/duo" "$T/bin/touch-remap.sh"
+# sudo simulado: el hook baja a "sudo -u <usuario de sesión> env ..."; con el sudo
+# real el banco depende de credenciales/permisos (falla igual bajo `no-new-privileges`).
+cat > "$T/bin/sudo" <<'EOF'
+#!/bin/bash
+[ "$1" = "-u" ] && shift 2
+exec "$@"
+EOF
+chmod +x "$T/bin/lsusb" "$T/bin/duo" "$T/bin/touch-remap.sh" "$T/bin/sudo"
 
 PASS=0; FAIL=0
 assert() {

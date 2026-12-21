@@ -377,7 +377,7 @@ point releases. Objetivo: re-auditar condiciones actuales y adaptar el repo.
 **Reporte del usuario**: equipo caliente y ventiladores trabajando sin demanda real.
 
 **Mediciones en vivo** (00:52–01:30):
-- Pico: sesión agente ZCode (`zcode-cli` → `cargo test/check -p cueflow-core`,
+- Pico: sesión agente ZCode (compilación y pruebas de otro proyecto — `cargo test/check`,
   whisper-rs C++ ×6 procesos, TTY="?", load 27) → paquete CPU 97-100°C,
   ventilador 7200 RPM. **Trabajo real, reacción correcta del sistema** (sin
   throttling, crítico 110). No es un bug del proyecto.
@@ -387,7 +387,7 @@ point releases. Objetivo: re-auditar condiciones actuales y adaptar el repo.
   núcleos no aparcan), paquete 94-100°C sostenido, ventilador 7100 RPM.
   Además **dos escritores del perfil de plataforma** (TLP en eventos de
   energía vs monitor térmico por temperatura — patrón duplicado M7).
-- Stack de fondo cueflow (agente 5:11 + WebKit 4:30 de CPU en 1h24) — moderado.
+- Procesos de fondo de otro proyecto (agente 5:11 + WebKit 4:30 de CPU en 1h24) — moderado.
 
 **Fix (repo, pendiente de desplegar con sudo)**:
 - `config/tlp/01-zenbook.conf`: AC → gobernador powersave + EPP
@@ -398,3 +398,275 @@ point releases. Objetivo: re-auditar condiciones actuales y adaptar el repo.
   (tercer hueco de sincronización, tras udev y sysctl).
 - Expectativa: núcleos aparcan a ~400 MHz en reposo; baja la temperatura base
   y el ventilador se aquieta por debajo de 68°C (umbral quiet del monitor).
+
+### 15.6 Ronda 10c (2026-11-23) — audio: parlantes mudos + lista fantasma + inventario de ahorro de energía
+
+**Incidente 2026-11-06**: parlantes sin sonido y sin lista de dispositivos de salida.
+Causa: amplificadores CS35L41 con fallo de encendido (`PUP_DONE` timeout) en un
+**resume** (no en el arranque: el boot llevaba 2 días arriba). Sonido recuperado por
+el usuario (reinicio); confirmado por el usuario el 23-11.
+
+**Inventario de ahorro de energía + evidencia histórica de resumes** (orden del dueño:
+"verificar que al retomar todo vuelva encendido y funcional"):
+
+| Mecanismo | Estado | Fallos históricos al despertar |
+|-----------|--------|-------------------------------|
+| PSR paneles (kernel) | **OFF** desde 30-oct (experimento ✅) | era el fallador de pantallas — 0 desde el fix |
+| **Amps CS35L41 (SPI)** | sin protección | **226 fallos PUP en nov-2026** — único fallador grave |
+| Audio power_save (kernel+TLP) | AC→**0**, BAT→1 (esta ronda) | lista fantasma de dispositivos |
+| USB autosuspend 2s (regla 50-) | teclado 0b05:1b2c, BT 8087:0033 y NIC exentos | 0 en exentos |
+| WiFi power save | off en AC, on en batería | 6 errores totales, 0 desconexiones |
+| BT (hog) | on en batería | 31 fallos menores de reportes (H8 conocido, mapper se re-arma) |
+| Cámara / PCI runtime-PM (27 dev) | kernel-managed | 0 / sin incidentes |
+
+**Fixes**:
+1. `config/tlp/01-zenbook.conf`: `SOUND_POWER_SAVE_ON_AC=0` (antes 1, comentado) —
+   chip de audio no se duerme en corriente (lista fantasma). En batería se conserva.
+2. **Auto-reparación al despertar**: `scripts/resume-audio-repair.sh` +
+   `systemd/zenbook-resume-audio.service` (patrón resume-display): tras cada
+   resume revisa el kernel log; con fallos PUP frescos → unbind/bind de los 2
+   amps (re-probe), 1 reintento, notificación al usuario del resultado.
+   `test-resume-audio.sh`: **9/9 PASS** (S1 limpio no-op, S2 reparado 1er intento,
+   S3 reintento, S4 fallo persistente con aviso).
+3. deploy.sh/install.sh: script+unidad añadidos a las listas (enable en ambos).
+
+**Pendiente de desplegar** (deploy + prueba de fuego en vivo: 1 suspend + checklist).
+> **Corregido por la ronda 11 (§16)**: la prueba de fuego real (21-dic) mostró que
+> este hook reportaba "REPARADO" con los amps aún atascados. Queda retirado del
+> cableado; lo sustituye `zenbook-audio-guard.service`.
+
+---
+
+## 16. Ronda 11 (2026-12-21) — Bluetooth y audio muertos al volver de varios días
+
+Orden del dueño: revisar controladores y sistema para que todo el hardware
+funcione, esté actualizado y resista reinicios, suspensiones e hibernaciones.
+Host: Ubuntu 26.04.1, kernel 7.0.0-48 (instalado 9-dic), GNOME 50.1, BIOS
+UX8406MA.312 (la última según fwupd). Informe del barrido de hardware (solo
+lectura, 18 bloques con evidencia): `docs/SWEEP-2026-12-21.md`.
+
+### 16.1 Bluetooth apagado: tecla F10 fantasma tras despertar — CAUSA RAÍZ
+
+Evidencia en el journal — solo 2 ocurrencias desde el 20-oct, firma idéntica:
+
+| Fecha | Despertar | Tecla fantasma | Efecto |
+|---|---|---|---|
+| 2026-11-02 | 16:04:22 `Lid opened` + `suspend exit` | 16:04:24 `EV_KEY 68 -> bt_toggle` | `rfkill: block set for type bluetooth` |
+| 2026-12-21 | 14:13:01 `Lid opened` + `suspend exit` | 14:13:04 `EV_KEY 68 -> bt_toggle` | ídem |
+
+2-3 s después de despertar con la tapa abriéndose, el teclado del Zenbook emite
+una F10 que nadie pulsó. El filtro de tapa cerrada (ronda 8c, `21193dd`) no la
+pilla porque llega con la tapa YA abierta. El aviso del script además moría
+(`getpwuid_r(): Permiso denegado`): corría como root sin bus de sesión.
+
+**Fix (defensa en los dos caminos por los que llega la tecla)**:
+1. `scripts/bt-keyboard-mapper.py`: ventana de gracia tras despertar (12 s; se
+   detecta porque `CLOCK_BOOTTIME − CLOCK_MONOTONIC` salta al despertar) y tras
+   abrir la tapa (10 s; transición cerrada→abierta). Durante ella las teclas del
+   Zenbook se ignoran y queda rastro. `bt_toggle` lee `estado=on|off` del script
+   y manda el aviso como el usuario de sesión (como el resto de hotkeys). Las
+   sueltas de la fila F dejan rastro (`EV_KEY 68 soltada`) para caracterizar el
+   fantasma. `test-bt-mapper-ghost.sh`: **20/20**.
+2. `scripts/toggle-bluetooth.sh`: no conmuta si el sistema despertó hace menos
+   de 20 s (`systemctl show suspend/hibernate/hybrid-sleep -p
+   ActiveExitTimestamp`) — cubre el atajo de GNOME `custom2`, que el mapper no
+   filtra. Solo notifica con bus de sesión; registra quién conmutó (tag
+   `zenbook-bt-toggle`). `test-toggle-bluetooth.sh`: **12/12**.
+3. Desbloqueo inmediato del 21-dic: `rfkill unblock bluetooth` como usuario de
+   sesión (ACL de `/dev/rfkill`) + `bluetoothctl power on` → `Powered: yes`.
+
+**Observación sin cerrar**: F10 (y F7/F11) llegan por DOS caminos, el mapper y el
+atajo de GNOME (`setup-hotkeys.sh` custom1/2/3), porque evtest no consume las
+teclas. Para Bluetooth los dos leen el estado antes de escribir y casi siempre
+convergen, pero es una carrera. El rastro nuevo (`journalctl -t zenbook-bt-toggle`)
+dirá cuántas veces corre por pulsación.
+
+### 16.2 Parlantes mudos: atasco de los amps CS35L41 — qué se midió
+
+`docs/TROUBLESHOOTING.md` ya lo describía (bug 221161, reset compartido, "un
+reinicio NO lo recupera; apagado completo sí"). Esta ronda lo re-midió y halló
+que la protección desplegada no protegía:
+
+| Hecho | Evidencia (journal del host) |
+|---|---|
+| El atasco nace en un despertar | 18-dic 12:36:41 resume → 12:36:47 fallos; 38 h antes sin ninguno |
+| Sobrevive al reset por hardware, la recarga de firmware y el unbind/bind | 21-dic 14:06: dos re-probes con "Firmware Loaded" y "CS35L41 Bound" → 18 fallos PUP después |
+| Sobrevive al reinicio tibio | boot -1 (42 fallos) → reinicio 19-dic 12:08 → boot 0 (124 fallos, desde el 2º 6) |
+| Solo el apagado real lo ha limpiado | 14-nov apagado → 15-nov arranque con 0 fallos en 9 días; 16-dic apagado → arranque con 38 h de sonido |
+| No depende del kernel ni de paquetes | 7.0.0-48: arranques del 9 y 14-dic con 0 fallos; el 15-dic no se tocó nada de audio |
+| Firma del amplificador derecho | `.1: Wake failed, re-enter hibernate: -42`, `Timed out waking device`, `Unable to exit Hibernate.`, `IRQ sync failed to resume: -22` |
+| Los amps solo intentan encender cuando algo reproduce | 122 intentos fallidos en el boot 0, decenas al día, sin dormirse nunca |
+
+**Por qué fallaba el hook 10c** (`zenbook-resume-audio.service`): deducía el
+estado contando mensajes del kernel en una ventana de 90 s, 3 s tras despertar.
+Reportó **"REPARADO" 3 veces el 19-dic (11:12, 11:50, 11:57)** con los amps
+atascados, y el 21-dic "OK: sin fallos" 77 s antes de que volvieran a fallar:
+nadie había intentado encenderlos todavía.
+
+**Fix: `scripts/audio-amp-guard.sh` + `systemd/zenbook-audio-guard.service`**
+(sustituye al hook; el script y la unidad 10c se conservan para rollback):
+- Todo se decide con una **prueba real**: 1 s de silencio directo por ALSA y se
+  cuenta `CS35L41_PUP_DONE_MASK` en el kernel log desde ese instante.
+- **Vigía** (`watch`): prueba a los 60 s de arrancar (un arranque mudo sin
+  reproducción pasaría horas sin detectarse) y tras cada fallo de encendido.
+- **Tarjeta ocupada**: se pausa el audio del usuario bajando primero los
+  *sockets* (`pipewire-pulse.socket`, `pipewire.socket`) y luego los servicios;
+  se prueba directo y se reanuda. Dos falsos medidos el 21-dic: mezclar un
+  silencio por PipeWire con el canal ya activo no vuelve a pedir el encendido
+  ("OK" falso a las 14:59); y detener solo los servicios no sirve, porque el
+  primer cliente los re-levanta en el mismo segundo (15:05, mismo PID).
+- **Escalera**: por defecto SOLO `rebind-amps` (inofensivo). Los otros peldaños
+  existen apagados (`AG_STAGES=...`) porque se midieron y **no sirven**:
+  - `rebind-hda`: el unbind de la función SOF **se aplica pero devuelve error a
+    userspace** (el código ahora comprueba el estado real, no el rc).
+  - `rescan-spi`: **rompe el controlador SPI hasta reiniciar** — `sysfs: cannot
+    create duplicate filename '/kernel/software_nodes/node3/spi0'`
+    (`pxa2xx_spi_probe`), los amps no vuelven.
+  - `rescan-hda`: sin probar; mismo razonamiento.
+- Si la escalera no basta: marca `/run/zenbook-duo/amp-stuck`, avisa ("hace
+  falta apagado completo"), deja el veredicto en `/run/zenbook-duo/amp-last`
+  (lo lee `zenbook-doctor`, que registra ERROR si es ATASCADO) y no reintenta
+  en ese arranque salvo `recover --force`.
+- Uso: `audio-amp-guard.sh status | probe [--hold] | recover [--tone]`.
+- `test-audio-amp-guard.sh`: **85/85** (sano, atascado, reparado por peldaño,
+  escalera agotada, sin permisos → nunca falso OK, tarjeta ocupada con y sin
+  pausa, vigía, candado, WAV, `--dry-run`, lista de peldaños filtrada).
+
+**Incidente de la ronda (21-dic 15:09–15:10)**: la primera versión de la
+escalera traía los 4 peldaños activos. La corrida real dejó la función de audio
+sin driver (el código se fió del rc del unbind) y el controlador SPI roto:
+**sin tarjeta de sonido hasta reiniciar**. Ambos defectos están corregidos
+(comprobación de estado real; peldaños PCI apagados por defecto).
+
+**Síntoma asociado (medido 21-dic): WirePlumber se cae al despertar con los amps
+atascados.** Dos veces, `hcontrol.c:933: snd_hctl_elem_get_interface: Assertion
+'obj' failed` (SIGABRT a las 14:06:05 y 14:06:14; reporte en
+`/var/crash/_usr_bin_wireplumber.1000.crash`, wireplumber 0.5.13-1ubuntu1.1):
+al fallar el encendido de los amps, sus controles de mezcla desaparecen debajo
+del gestor de sesión. systemd lo re-levantó solo y la tercera instancia quedó
+estable (hasta que el vigía la reinició a las 15:08/15:10 al pausar el audio).
+Es consecuencia del atasco, no una causa: si se repite **después** de un arranque
+en frío con `PRUEBA: OK`, es un bug propio para reportar arriba.
+
+**Cierre de la ronda (21-dic 15:30–15:36) — curado y verificado.** El dueño
+desplegó (15:30:08) y apagó del todo (`systemd-poweroff.service`, 15:31:03;
+arranque nuevo 15:31:43). Evidencia del arranque en frío: tarjeta `sofhdadsp`
+presente, los dos amps vinculados (`spi0-CSC3551:00-cs35l41-hda.0/.1`),
+`CS35L41_PUP_DONE_MASK` = 0 en todo el arranque, WirePlumber sin caídas. Primera
+corrida real del vigía: hacia el segundo 75 encontró la tarjeta ocupada, pausó
+el audio del usuario y dictaminó `PRUEBA: OK — los amps encienden (0 fallos)`
+(15:32:58); `R0 DSP1 Firmware Load` = `on`; doctor sin errores. Sonido de prueba
+por el sink `Speaker` con `pw-play` (rc 0) sin reacción del vigía. 5/5 scripts
+instalados idénticos al repo (sha256). Queda pendiente la confirmación de oído
+del dueño (el agente no puede oír) y la prueba que faltaba desde la ronda 10: un
+**suspend → resume** con el mapper nuevo (que la F10 fantasma se ignore).
+
+### 16.3 Otros hallazgos y arreglos
+
+| # | Hallazgo | Acción |
+|---|---|---|
+| 1 | `amp-enable.sh` escribía en `numid=5`, que solo es `R0 DSP1 Firmware Load` en un arranque recién hecho; tras re-vincular amps o tarjeta el número apunta a otro control | Control por **nombre e interfaz** (`iface=CARD,name='R0 DSP1 Firmware Load'`), idempotente. 3 casos verificados |
+| 2 | `test-resume-display.sh` falla (3/8) bajo `no-new-privileges`: dependía de `sudo -u` real | `sudo` simulado → **8/8** |
+| 3 | Hibernación **no viable**: swap 8 GB < 30 GB de RAM, sin `resume=`, 0 hibernaciones en el journal (120 suspensiones) | Requiere decisión del dueño (§ ronda 11 del plan) |
+| 4 | Actualizaciones: quedaban krb5 (seguridad) + 4 snaps | ✅ Instaladas por el dueño el 21-dic 15:35; verificado sin pendientes ni `reboot-required`, kernel en uso = último instalado |
+| 5 | `/` al 85 % (119 GB libres) | Solo aviso |
+| 6 | `99-zenbook-npu.rules` existe en el host y no en el repo; `test-adaptive-brightness.sh` desplegado en el host | Deriva menor repo↔host; pendiente de decisión |
+| 7 | Batería: salud 86,4 % (64,9/75,1 Wh), 166 ciclos, límite 80 en vigor | OK |
+| 8 | Resto del hardware sano: táctil, luz de teclado, brillo adaptativo (ALS 348 lux), WiFi (0 errores iwlwifi), GPU i915 con PSR off (0 errores DRM), NPU, cámara, reglas udev idénticas | OK |
+| 9 | WirePlumber se cayó 2 veces al despertar con los amps atascados (`Assertion 'obj' failed`, §16.2) | Consecuencia del atasco; se re-levanta solo. Vigilar tras el arranque en frío |
+| 10 | `apport-autoreport.service` (sistema) en `failed`: `whoopsie-upload-all` no pudo subir el reporte del choque de WirePlumber (exit 2) | Inofensivo; lo reintenta su timer. El `.crash` sirve de evidencia: borrarlo cuando se decida |
+
+**Lección de proceso (error del agente)**: la causa y la cura del atasco estaban
+escritas en `docs/TROUBLESHOOTING.md`. No se leyó al arrancar la ronda y se
+redescubrió con tres corridas del dueño, una de las cuales dejó el equipo sin
+tarjeta de sonido hasta reiniciar. **Al retomar un síntoma, leer primero
+`docs/TROUBLESHOOTING.md` y `USAGE.md`**, antes de diseñar nada.
+
+**Lección de alcance (error del agente)**: el barrido de "todo el sistema" encontró
+servicios de otros proyectos del dueño y se anotaron en ESTE informe y en el plan.
+Este repo es solo para el hardware del UX8406MA en Ubuntu: lo ajeno se reporta en
+el chat y se arregla en su propio repo, no se registra aquí ni se toca desde aquí.
+
+---
+
+## 17. Ronda 12 (2026-12-21) — Revisión de robustez: que no falle tras actualizaciones, reinicios y suspensiones
+
+**Pedido del dueño**: revisar qué errores tiene el código y qué opciones de mejora hay
+para que no falle después de actualizaciones, reinicios y suspensiones.
+
+**Método** (solo lectura; **ningún cambio aplicado al código ni al equipo**):
+1. Análisis automático: `shellcheck` a los 44 scripts de consola, `ruff` + `bandit` a
+   los 4 de Python, `gcc -Wall -Wextra -Wshadow -Wformat=2 -fanalyzer` al demonio en
+   C, `systemd-analyze verify` a las 18 unidades.
+2. Lectura manual en 4 áreas (arranque/instalación, teclado/Bluetooth/audio,
+   pantallas/brillo/táctil, energía/térmica/salud/demonio) por revisores en paralelo.
+3. **Cada hallazgo fue comprobado después por el agente**: archivo y línea leídos y,
+   donde fue posible, contraste contra el equipo en vivo.
+
+**Sano (verificado)**: `shellcheck` sin errores ni avisos graves (30 notas, ninguna
+crítica); el demonio en C compila limpio con el analizador de GCC; las 18 unidades
+validan; el traductor de teclas aplica la lección de nodos reciclados (identidad por
+sysfs, no por nombre de nodo); el vigía de audio descubre amplificadores y tarjeta
+dinámicamente; los ganchos de suspender/despertar quedan bien ordenados; las
+dependencias de Python (`usb`, `dbus`, `gi`) están presentes y ya no hace falta
+`evdev`; las 5 unidades que instala el despliegue son idénticas al repo.
+
+**Leyenda**: C = confirmado en vivo en Maverick · K = confirmado en el código ·
+? = no confirmado en vivo.
+
+### 17.1 Hallazgos
+
+| # | Sev. | Hallazgo | Evidencia | Escenario | Est. |
+|---|---|---|---|---|---|
+| A1 | Alto | El traductor de teclas **muere entero** si falta o se cuelga su ayudante de la fila F; systemd lo reactiva a los 5 s y vuelve a morir → todas las teclas calientes muertas | `bt-keyboard-mapper.py:79-80` (`subprocess.run` sin `try`), llamado sin protección en `:417` (cada 60 s) y `:470` (al reconectar). Demostrado: con el binario ausente lanza `FileNotFoundError` | actualización / desinstalación parcial | K (0 trazas en todo el diario) |
+| A2 | Alto | `install.sh` **nunca instala `zenbook-doctor.timer`** (solo copia `*.service`): en una instalación limpia el doctor no existe | `install.sh:453` vs `:482`; `deploy.sh` sí lo instala | instalación nueva | K |
+| A3 | Alto | El **impulso del micrófono no se aplica en un arranque normal**: el servicio corre 3 s después de la pantalla de login, antes de que exista la sesión | `mic-boost.sh:6` (`sleep 3` fijo), unidad `After=graphical.target`. En vivo: corrió a las 15:31:52 y el nodo 59 tiene `channelVolumes: None` | reinicio | C |
+| M1 | Medio | `install.sh` y `deploy.sh` no se ponen de acuerdo sobre cómo corre el traductor: install lo deja como el usuario, pero su función de sesión siempre usa `sudo -u` → sin contraseña, sus avisos en pantalla mueren callados | `install.sh:461` vs `deploy.sh:52`; `bt-keyboard-mapper.py:161-171` | instalación con `install.sh` | K |
+| M2 | Medio | **Cada despliegue pisa `/etc/zenbook-duo/zenbook-duo.conf`** con el del repo (`cp -f`): se pierden los ajustes locales | `daemon/Makefile:32` vía `deploy.sh:43`. En vivo: el archivo tiene fecha de hoy 15:30:08 | actualización (deploy) | C |
+| M3 | Medio | `zenbook-config.sh` escribe en **ese mismo archivo** con otras claves: `zenbook-config save` borra la config del demonio y el deploy borra lo guardado | `zenbook-config.sh:8,40-49` | manual / deploy | K |
+| M4 | Medio | `toggle-bluetooth.sh` **supone el resultado**: no comprueba si `rfkill` pudo y anuncia `estado=on\|off` igual | `toggle-bluetooth.sh:32-43` (defecto propio de la ronda 11) | otra distro / sin permiso | K |
+| M5 | Medio | `audio-calibrate.sh` usa números que cambian: `numid=2/5/14/15` y los nodos **58 y 60** de PipeWire (hoy el micrófono es el 59); su regla udev de respaldo usa `amixer -c %k` (inválido) | `audio-calibrate.sh:23-45,63,77,121` | reinicio / re-vinculación | C |
+| M6 | Medio | La sincronización de brillo **muere "con éxito"**: si la ruta vigilada desaparece, `inotifywait` falla, el bucle acaba con código 0 y `Restart=on-failure` no la reanuda | `duo:711-716`, `brightness-sync.service` | actualización del kernel | K |
+| M7 | Medio | TLP puede pisar la protección del teclado y del Bluetooth: la regla udev impide dormirlos, pero la lista de excepciones de TLP solo trae la NIC y `USB_EXCLUDE_BT=0` | `tlp/01-zenbook.conf:24-28`, `udev/50-usb-power-management.rules:10-13`. Hoy siguen protegidos (`control=on`, retardo −1) | cambio de corriente / reinicio | ? |
+| M8 | Medio | Servicios que resuelven sus sensores **una sola vez** y se quedan mudos si faltan: térmica (ni una línea de diario), brillo adaptativo, luz del teclado | `thermal-monitor.sh:91-93,208-211`; `adaptive-brightness.sh:20`; `kb-backlight-unified.sh:163-164` | actualización del kernel | K |
+| M9 | Medio | El conteo `grep -c … \|\| echo "0"` produce `0\n0` cuando no hay nada: **el test de arranque falla en un sistema al día** | `zenbook-boot-test.sh:96-100`, `wifi-diagnose.sh:142`. Demostrado: `$'0\n0' ≠ "0"` | diagnóstico | C |
+| M10 | Medio | `audio-amp-guard.sh probe` como usuario común falla por el candado en `/run` y devuelve "candado ocupado" (engañoso): la red de seguridad solo mira si la carpeta existe, no si es escribible | `audio-amp-guard.sh:98,441-444` (ronda 11) | uso manual | C |
+| M11 | Medio | La regla de sudo **graba las rutas de brillo del día de la instalación**: si el kernel renumera la tarjeta, `duo` detecta la nueva pero `sudo tee` ya no tiene permiso y falla oculto | `install.sh:421-439`, `duo:305,331` | actualización del kernel | K |
+| M12 | Medio | `setup-touch-x11.sh` tiene el mapeo táctil **invertido** respecto al verificado | `setup-touch-x11.sh:8-9` vs `touch-remap.sh:12-15` y `config/99-touchscreen.conf` | sesión X11 | K (en Wayland no se usa) |
+| B1 | Bajo | `zenbook-nightlight.service` al arrancar configura la pantalla de login, no la sesión del dueño | diario: `session opened for user gdm-greeter` a las 15:31:52 | reinicio | C (sin impacto: GNOME recuerda el ajuste) |
+| B2 | Bajo | `oled-protect.sh` llama a un método de GNOME que **no existe** (`SetIdletime`) y anuncia "Idle delay set to 300s"; nadie escribe `idle-delay` | `oled-protect.sh:16-19`; introspección en vivo: solo existen `ResetIdletime`, `AddIdleWatch`… | instalación | C |
+| B3 | Bajo | `weekly-maintenance.sh` muere en el primer paso sin snapd y solo entiende "desactivado" (no "disabled"); su `apt autoremove -y` semanal retira el kernel de respaldo | `weekly-maintenance.sh:6,16-19,32` | mantenimiento | K (hoy no está cableado) |
+| B4 | Bajo | `bk.py` (luz del teclado por Bluetooth): rutas GATT fijas, da por bueno un `gatt.write` fallido y guarda la MAC en `/tmp` escribible por todos | `bk.py:20-22,131-138` | actualización de BlueZ | K |
+| B5 | Bajo | Retroiluminación tras suspender y luz automática solo reconocen el teclado por USB; por Bluetooth no se restaura | `suspend-backlight.sh:27-29`, `kb-backlight-unified.sh:158` | suspensión con teclado BT | K |
+| B6 | Bajo | `zenbook-config.service` restaura el modo de pantalla antes de que exista sesión (falla oculto); hoy dormido | `zenbook-config.sh:77`, unidad sin `User=` | reinicio | C |
+| B7 | Bajo | `uninstall.sh` deshabilita el timer del doctor pero no borra su archivo | `uninstall.sh:44,46,78` | desinstalación | K |
+| B8 | Bajo | `install.sh` escribe dos reglas udev "a mano" en vez de copiarlas del repo (teclado y NPU): origen de la deriva repo↔equipo | `install.sh:386,396` | actualización | K |
+| B9 | Bajo | Demonio en C: un error al leer `/sys/bus/usb/devices` cuenta como "teclado quitado" y no se revisa el cierre al escribir en sysfs | `main.c:66-68,297-298,117-122` | raro | K |
+| B10 | Bajo | Diagnóstico WiFi da "sin errores" cuando `dmesg` no se puede leer sin root (`dmesg_restrict=1`) | `wifi-diagnose.sh:130-148` | diagnóstico | C |
+| B11 | Bajo | Patrón extendido: 44 `local x=$(cmd)` que esconden el código de salida y 15 `read` sin `-r` (revisiones apagadas en `.shellcheckrc`) | `shellcheck --norc -S info` | — | C |
+
+### 17.2 Opciones de mejora (no son errores de hoy)
+
+1. **Traductor sin `evtest`**: leer `/dev/input/eventN` directo (24 bytes por evento)
+   quita la dependencia de un binario externo y de parsear su texto (hoy: 5 procesos).
+2. **Vigía de audio tras cada despertar**: hoy reacciona al texto exacto del mensaje
+   del kernel; si una actualización lo reformula, queda ciego. Ampliar el patrón a
+   `cs35l41` y/o prueba real tras cada despertar.
+3. **Traductor: registrar código y tipo (pulsada/soltada) de cada tecla ignorada**, para
+   caracterizar la F10 fantasma (hoy solo dice "IGNORADA").
+4. **Vigía: elegir bien la sesión** (hoy toma la primera de `seat0`; podría coger la
+   de la pantalla de login).
+5. **Doctor: respetar decisiones del dueño** (un archivo "lo apagué a propósito").
+6. **`intel_backlight` detectada dinámicamente** (hoy fija en `duo`, brillo adaptativo
+   y el valor por defecto del demonio).
+7. **Regla de sudo con comodín de directorio** para el brillo, o regenerada por el doctor.
+
+### 17.3 Decisiones del dueño (no son defectos)
+
+- `config/50unattended-upgrades` del repo prende el **reinicio automático a las 02:00**;
+  en el equipo está apagado y nada lo instala. Con unos amplificadores que solo se
+  curan apagando, conviene dejarlo apagado.
+- `weekly-maintenance.sh` hace `apt autoremove -y` cada semana y retira el kernel
+  anterior (el respaldo si uno nuevo rompe algo).
+- El doctor re-activa cualquier unidad deshabilitada y re-aplica atajos y táctil cada
+  15 minutos: es su diseño.
