@@ -1,2 +1,16 @@
-# ASUS Zenbook Duo Keyboard (BT hidraw) - group access
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0b05", ATTRS{idProduct}=="1b2d", MODE="0660", GROUP="input"
+# ASUS Zenbook Duo Keyboard por Bluetooth (teclado desprendido) - acceso por grupo
+#
+# Suelto, el teclado aparece como dispositivo HID del núcleo en dos instancias:
+# la de teclas (grupo g0001) y la del táctil (g0004). La orden de la luz (bk.py)
+# y la del bloqueo de Fn (fn-lock.py) son un informe HID (0x5A) que se escribe en
+# el hidraw de la instancia de teclas: es el único camino que llega, porque BlueZ
+# reserva el servicio HID para su perfil de teclado y no deja escribirlo por
+# D-Bus (ronda 12, N20).
+#
+# El hidraw de un HID por Bluetooth NO cuelga de un dispositivo USB: no tiene
+# idVendor/idProduct, así que la regla anterior (ATTRS{idVendor}) no casaba nunca
+# y el nodo quedaba solo de root («Permission denied» para el dueño). Se casa por
+# el modalias del HID (bus b0005 = Bluetooth; v00000B05 p00001B2D = teclado) y,
+# de respaldo, por sus líneas del uevent.
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{modalias}=="hid:b0005g0001v00000B05p00001B2D", MODE="0660", GROUP="input"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{uevent}=="*HID_ID=0005:00000B05:00001B2D*", ATTRS{uevent}=="*MODALIAS=hid:b0005g0001*", MODE="0660", GROUP="input"

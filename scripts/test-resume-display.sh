@@ -8,6 +8,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/resume-display.sh"
 
 T=$(mktemp -d /tmp/zb-resume-test.XXXXXX)
+# Ronda 12: el banco dejaba su carpeta en /tmp en cada pasada
+trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
 
 cat > "$T/bin/lsusb" <<EOF

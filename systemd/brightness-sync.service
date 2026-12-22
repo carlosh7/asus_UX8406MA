@@ -5,7 +5,9 @@ After=graphical.target
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/duo watch-backlight
-Restart=on-failure
+# Ronda 12 (M6): con on-failure el bucle terminaba "bien" si la ruta vigilada
+# desaparecía y el servicio quedaba muerto sin reinicio.
+Restart=always
 RestartSec=5
 StandardOutput=journal
 StandardError=journal

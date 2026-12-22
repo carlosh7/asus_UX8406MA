@@ -29,7 +29,11 @@ clean:
 
 install: all
 	mkdir -p $(CONF_DIR)
-	cp -f conf/zenbook-duo.conf $(CONF_DIR)/
+	# Ronda 12 (M2): la config del repo NO pisa la del equipo. Va como .dist
+	# (referencia) y solo se instala como zenbook-duo.conf si no existía: antes
+	# cada despliegue devolvía a valores de fábrica los ajustes del dueño.
+	install -m 644 conf/zenbook-duo.conf $(CONF_DIR)/zenbook-duo.conf.dist
+	[ -f $(CONF_DIR)/zenbook-duo.conf ] || install -m 644 conf/zenbook-duo.conf $(CONF_DIR)/zenbook-duo.conf
 	install -m 755 zenbook-duo $(BIN_DIR)/
 	install -m 755 zenbook-sendkey $(BIN_DIR)/
 	@echo "Installed. Run: zenbook-duo daemon"
@@ -37,6 +41,7 @@ install: all
 uninstall:
 	rm -f $(BIN_DIR)/zenbook-duo
 	rm -f $(BIN_DIR)/zenbook-sendkey
-	rm -rf $(CONF_DIR)
+	rm -f $(CONF_DIR)/zenbook-duo.conf.dist
+	@echo "Se conserva $(CONF_DIR)/zenbook-duo.conf y el estado: son ajustes del usuario"
 
 .PHONY: all clean install uninstall

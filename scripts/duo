@@ -15,9 +15,9 @@ function is_x11 {
 
     # Fallback: detect from loginctl if running as root
     if [ "$EUID" -eq 0 ]; then
-        local session_id=$(loginctl list-sessions | grep " seat0 " | awk '{print $1}' | head -1)
+        local session_id; session_id=$(loginctl list-sessions | grep " seat0 " | awk '{print $1}' | head -1)
         if [ -n "$session_id" ]; then
-            local type=$(loginctl show-session "$session_id" -p Type --value)
+            local type; type=$(loginctl show-session "$session_id" -p Type --value)
             if [ "$type" = "x11" ]; then return 0; fi
             if [ "$type" = "wayland" ]; then return 1; fi
         fi
@@ -31,7 +31,7 @@ function is_x11 {
 # Ensure we have DISPLAY and XAUTHORITY if in X11
 if is_x11 && [ -z "$DISPLAY" ]; then
     export DISPLAY=:0
-    export XAUTHORITY=$(find /run/user/ -name Xauthority 2>/dev/null | head -1)
+    export XAUTHORITY; XAUTHORITY=$(find /run/user/ -name Xauthority 2>/dev/null | head -1)
 fi
 
 # --- Model Detection ---------------------------------------------------------
@@ -49,14 +49,37 @@ function detect-drm-card {
 
 DRM_CARD=$(detect-drm-card)
 
+# --- Backlights --------------------------------------------------------------
+# Ronda 12 (mejora 6): la pantalla principal se llama intel_backlight hoy, pero
+# el kernel ya renombró la de abajo a «card1-eDP-2-backlight»; una ruta fija se
+# rompe en silencio con la siguiente actualización. Se busca en cada uso y con
+# el mismo orden que el demonio y el traductor de teclas: lo que diga la config
+# del demonio (brightness_main), si existe; si no, el panel eDP-1 con el nombre
+# nuevo del kernel; si no, intel_backlight. Nunca cae a «la primera de la
+# lista»: ahí vive asus_screenpad (la luz extra bajo la pantalla de abajo).
+BACKLIGHT_DIR="${ZB_BACKLIGHT_DIR:-/sys/class/backlight}"
+DUO_CONF="${ZB_DUO_CONF:-/etc/zenbook-duo/zenbook-duo.conf}"
+
+function main-backlight-path {     # → ruta de …/brightness de la pantalla principal
+    local p="" f
+    if [ -r "$DUO_CONF" ]; then
+        p=$(sed -n 's#^brightness_main=\([^[:space:]]*\).*#\1#p' "$DUO_CONF" | head -1)
+        if [ -n "$p" ] && [ -r "$p" ]; then echo "$p"; return 0; fi
+    fi
+    for f in "$BACKLIGHT_DIR"/*-eDP-1-backlight "$BACKLIGHT_DIR/intel_backlight"; do
+        if [ -e "$f/brightness" ]; then echo "$f/brightness"; return 0; fi
+    done
+    return 1
+}
+
 function detect-model {
     # Use DMI product name for reliable detection (works on both X11 and Wayland)
-    local product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+    local product; product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
     if echo "$product" | grep -qi "UX8406"; then
         echo "3k"
     else
         # Fallback: try xrandr (works on X11, may show scaled res on Wayland)
-        local res=$(xrandr 2>/dev/null | grep -A1 "eDP-1" | grep -oP '\d+x\d+' | head -1)
+        local res; res=$(xrandr 2>/dev/null | grep -A1 "eDP-1" | grep -oP '\d+x\d+' | head -1)
         if [[ "$res" == "2880x1800" ]]; then
             echo "3k"
         else
@@ -83,6 +106,12 @@ else
     y_offset=1200
     top_display="eDP-1"
     bottom_display="eDP-2"
+fi
+# Si el kernel nombra distinto la de abajo, búscala por su conector (eDP-2)
+if [ ! -d "$BACKLIGHT_DIR/$backlight" ]; then
+    for f in "$BACKLIGHT_DIR"/*-eDP-2-backlight; do
+        if [ -d "$f" ]; then backlight=$(basename "$f"); fi
+    done
 fi
 
 function suenv {
@@ -111,7 +140,7 @@ EXT_CONFIG_FILE="/etc/zenbook-duo/external_positions.json"
 
 # Get current user's DBus session address
 function get_dbus_session {
-    local user_id=$(id -u)
+    local user_id; user_id=$(id -u)
     
     # If running as root, find the logged-in graphical user
     if [ "$EUID" -eq 0 ]; then
@@ -121,9 +150,9 @@ function get_dbus_session {
             target_user=$(who | grep "(:0\|seat0)" | awk '{print $1}' | head -1)
             if [ -z "$target_user" ]; then
                 # Fallback: find any user with a graphical session
-                target_user=$(loginctl list-sessions --no-legend 2>/dev/null | while read sid rest; do
-                    local type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
-                    local user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+                target_user=$(loginctl list-sessions --no-legend 2>/dev/null | while read -r sid rest; do
+                    local type; type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
+                    local user; user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
                     if [ "$type" = "wayland" ] || [ "$type" = "x11" ]; then
                         echo "$user"
                         break
@@ -141,8 +170,8 @@ function get_dbus_session {
 # Call wayland-display-mgr.py as current user
 function wayland-display-cmd {
     local mode="$1"
-    local user_id=$(id -u)
-    local dbus_addr=$(get_dbus_session)
+    local user_id; user_id=$(id -u)
+    local dbus_addr; dbus_addr=$(get_dbus_session)
     local output
     local target_user=""
 
@@ -152,9 +181,9 @@ function wayland-display-cmd {
         if [ -z "$target_user" ]; then
             target_user=$(who | grep "(:0\|seat0)" | awk '{print $1}' | head -1)
             if [ -z "$target_user" ]; then
-                target_user=$(loginctl list-sessions --no-legend 2>/dev/null | while read sid rest; do
-                    local type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
-                    local user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+                target_user=$(loginctl list-sessions --no-legend 2>/dev/null | while read -r sid rest; do
+                    local type; type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
+                    local user; user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
                     if [ "$type" = "wayland" ] || [ "$type" = "x11" ]; then
                         echo "$user"
                         break
@@ -179,7 +208,7 @@ function wayland-display-cmd {
 
 # Get display state via DBus (Wayland native)
 function get-monitor-status-wayland {
-    local user_id=$(id -u)
+    local user_id; user_id=$(id -u)
     if [ "$EUID" -eq 0 ] && [ -n "$SUDO_USER" ]; then
         user_id=$(id -u "$SUDO_USER")
     fi
@@ -238,8 +267,8 @@ else:
 function get-monitor-status {
     if is_x11; then
         # X11: use xrandr
-        local top_status=$(xrandr 2>/dev/null | grep "$top_display" | grep "connected [0-9]")
-        local bottom_status=$(xrandr 2>/dev/null | grep "$bottom_display" | grep "connected [0-9]")
+        local top_status; top_status=$(xrandr 2>/dev/null | grep "$top_display" | grep "connected [0-9]")
+        local bottom_status; bottom_status=$(xrandr 2>/dev/null | grep "$bottom_display" | grep "connected [0-9]")
 
         if [ -n "$top_status" ] && [ -n "$bottom_status" ]; then
             echo "both"
@@ -259,7 +288,7 @@ function get-monitor-status {
 # --- Display Control (X11) ---------------------------------------------------
 
 function get_external_args {
-    local ext_monitors=$(xrandr 2>/dev/null | grep " connected" | grep -v "eDP-1" | grep -v "eDP-2" | awk '{print $1}')
+    local ext_monitors; ext_monitors=$(xrandr 2>/dev/null | grep " connected" | grep -v "eDP-1" | grep -v "eDP-2" | awk '{print $1}')
     local args=""
 
     for mon in $ext_monitors; do
@@ -267,9 +296,9 @@ function get_external_args {
 
         # Try to find saved position from old config format
         if [ -f "$CONFIG_FILE" ]; then
-            local line=$(grep "^$mon " "$CONFIG_FILE" 2>/dev/null)
-            local saved_pos=$(echo "$line" | awk '{print $2}')
-            local saved_scale=$(echo "$line" | awk '{print $3}')
+            local line; line=$(grep "^$mon " "$CONFIG_FILE" 2>/dev/null)
+            local saved_pos; saved_pos=$(echo "$line" | awk '{print $2}')
+            local saved_scale; saved_scale=$(echo "$line" | awk '{print $3}')
 
             if [ -n "$saved_pos" ]; then
                 mon_args="$mon_args --pos $saved_pos"
@@ -291,7 +320,8 @@ function get_external_args {
 
 function set-display-x11 {
     local mode="$1"
-    local ext_args=$(get_external_args)
+    local ext_args; ext_args=$(get_external_args)
+    local main_bl=""
 
     # Parse preferred resolution and rate
     local res="${preferred_resolution%@*}"
@@ -302,7 +332,7 @@ function set-display-x11 {
         top)
             xrandr --output "$top_display" $mode_args --primary $ext_args
             xrandr --output "$bottom_display" --off 2>/dev/null || true
-            echo 0 | sudo tee /sys/class/backlight/"$backlight"/brightness >/dev/null 2>&1 || true
+            echo 0 | sudo tee "$BACKLIGHT_DIR/$backlight/brightness" >/dev/null 2>&1 || true
             ;;
         bottom)
             xrandr --output "$bottom_display" $mode_args --primary $ext_args
@@ -310,8 +340,11 @@ function set-display-x11 {
             ;;
         both)
             xrandr --output "$top_display" $mode_args --primary --output "$bottom_display" $mode_args --below "$top_display" $ext_args 2>/dev/null || true
-            # Restore brightness
-            cat /sys/class/backlight/intel_backlight/brightness | sudo tee /sys/class/backlight/"$backlight"/brightness >/dev/null 2>&1 || true
+            # Restore brightness (main panel path resolved on each use)
+            main_bl=$(main-backlight-path) || main_bl=""
+            if [ -n "$main_bl" ]; then
+                cat "$main_bl" | sudo tee "$BACKLIGHT_DIR/$backlight/brightness" >/dev/null 2>&1 || true
+            fi
             ;;
     esac
 }
@@ -320,6 +353,7 @@ function set-display-x11 {
 
 function set-display-wayland {
     local mode="$1"
+    local main_bl=""
 
     # Use wayland-display-mgr.py for all modes (top, bottom, both)
     local output
@@ -328,10 +362,13 @@ function set-display-wayland {
 
     # Handle backlight for instant feedback
     if [ "$mode" = "top" ]; then
-        echo 0 | sudo tee /sys/class/backlight/"$backlight"/brightness >/dev/null 2>&1 || true
+        echo 0 | sudo tee "$BACKLIGHT_DIR/$backlight/brightness" >/dev/null 2>&1 || true
     elif [ "$mode" = "both" ] || [ "$mode" = "bottom" ]; then
         # Restore brightness when turning back on
-        cat /sys/class/backlight/intel_backlight/brightness | sudo tee /sys/class/backlight/"$backlight"/brightness >/dev/null 2>&1 || true
+        main_bl=$(main-backlight-path) || main_bl=""
+        if [ -n "$main_bl" ]; then
+            cat "$main_bl" | sudo tee "$BACKLIGHT_DIR/$backlight/brightness" >/dev/null 2>&1 || true
+        fi
     fi
     echo "$output" | grep -q "Success" && return 0 || return 1
 }
@@ -349,7 +386,7 @@ function set-display {
 # --- External Monitor Position Save/Restore (Wayland DBus) -------------------
 
 function ext-save-wayland {
-    local user_id=$(id -u)
+    local user_id; user_id=$(id -u)
     if [ "$EUID" -eq 0 ] && [ -n "$SUDO_USER" ]; then
         user_id=$(id -u "$SUDO_USER")
     fi
@@ -428,9 +465,9 @@ function ext-save-x11 {
     # X11: save from xrandr
     local tmp_content=""
     xrandr 2>/dev/null | grep " connected" | grep -v "eDP" | while read -r line; do
-        local name=$(echo "$line" | awk '{print $1}')
-        local pos=$(echo "$line" | grep -oP '\+\d+\+\d+' | sed 's/+//' | sed 's/+/x/')
-        local scale=$(xrandr --verbose 2>/dev/null | grep -A 1 "^$name connected" -A 10 | grep "Transform:" | awk '{print $2}')
+        local name; name=$(echo "$line" | awk '{print $1}')
+        local pos; pos=$(echo "$line" | grep -oP '\+\d+\+\d+' | sed 's/+//' | sed 's/+/x/')
+        local scale; scale=$(xrandr --verbose 2>/dev/null | grep -A 1 "^$name connected" -A 10 | grep "Transform:" | awk '{print $2}')
         scale=$(echo "$scale" | sed 's/\.0*$//' | sed 's/\.$//')
         if [ -z "$scale" ] || [ "$scale" = "1" ]; then scale="1x1"; else scale="${scale}x${scale}"; fi
 
@@ -442,7 +479,7 @@ function ext-save-x11 {
 }
 
 function ext-list-wayland {
-    local user_id=$(id -u)
+    local user_id; user_id=$(id -u)
     if [ "$EUID" -eq 0 ] && [ -n "$SUDO_USER" ]; then
         user_id=$(id -u "$SUDO_USER")
     fi
@@ -496,7 +533,7 @@ function ext-restore-wayland {
         return 1
     fi
 
-    local user_id=$(id -u)
+    local user_id; user_id=$(id -u)
     if [ "$EUID" -eq 0 ] && [ -n "$SUDO_USER" ]; then
         user_id=$(id -u "$SUDO_USER")
     fi
@@ -695,23 +732,55 @@ case "$1" in
 
     # --- Brightness ---
     sync-backlight)
+        # Ronda 12 (M6): la pantalla principal se busca en cada llamada. Si no
+        # aparece, no se toca la de abajo (antes una lectura fallida daba "0" y
+        # la dejaba apagada) y se devuelve error.
+        bottom_bl="$BACKLIGHT_DIR/$backlight/brightness"
+        if ! main_bl=$(main-backlight-path) || [ ! -e "$bottom_bl" ]; then
+            echo "ERROR: retroiluminación principal (${main_bl:-no existe en $BACKLIGHT_DIR}) o de abajo ($bottom_bl) no encontrada" >&2
+            exit 1
+        fi
         if keyboard-is-attached; then
             target=0
         else
-            target=$(cat /sys/class/backlight/intel_backlight/brightness 2>/dev/null || echo 0)
+            target=$(cat "$main_bl" 2>/dev/null) || target=""
         fi
+        case "$target" in
+            ''|*[!0-9]*)
+                echo "ERROR: brillo de la pantalla principal ilegible («$target» en $main_bl)" >&2
+                exit 1
+                ;;
+        esac
         # Ronda 10: reescribir el mismo valor (0 sobre 0 en modo top) dispara
         # "Backlight eDP-2: Value read from sysfs is out of range" en
         # gnome-shell — solo escribir si cambia (AUDIT §14.2.3)
-        cur=$(cat /sys/class/backlight/"$backlight"/brightness 2>/dev/null || echo -1)
+        cur=$(cat "$bottom_bl" 2>/dev/null || echo -1)
         if [ "$cur" != "$target" ]; then
-            echo "$target" | suenv tee /sys/class/backlight/"$backlight"/brightness >/dev/null 2>&1 || true
+            echo "$target" | suenv tee "$bottom_bl" >/dev/null 2>&1 || true
         fi
         ;;
     watch-backlight)
-        "$0" sync-backlight
-        while inotifywait -e modify /sys/class/backlight/intel_backlight/brightness 2>/dev/null ; do
-            "$0" sync-backlight
+        # Ronda 12 (M6): el bucle anterior terminaba "bien" (código 0) si la
+        # ruta vigilada desaparecía o faltaba inotifywait, y con Restart=
+        # on-failure systemd no lo reanudaba: brillo de abajo desincronizado sin
+        # ningún aviso. Ahora la pantalla principal se busca en cada vuelta y, si
+        # no se puede vigilar, se avisa (la 1.ª vez y luego cada 5 min) y se
+        # reintenta cada 5 s. inotifywait en modo -m: un cambio que llegue
+        # mientras se sincroniza el anterior queda en cola, no se pierde.
+        fails=0
+        while :; do
+            "$0" sync-backlight || true      # también sincroniza tras un cambio de nombre
+            main_bl=$(main-backlight-path) || main_bl=""
+            if [ -n "$main_bl" ]; then
+                inotifywait -q -m -e modify "$main_bl" 2>/dev/null | while read -r _; do
+                    "$0" sync-backlight || true
+                done
+            fi
+            fails=$((fails + 1))
+            if [ "$fails" -eq 1 ] || [ $((fails % 60)) -eq 0 ]; then
+                echo "ERROR ($fails): sin vigilar la retroiluminación principal (${main_bl:-no existe en $BACKLIGHT_DIR}); reintento en 5 s" >&2
+            fi
+            sleep 5
         done
         ;;
 

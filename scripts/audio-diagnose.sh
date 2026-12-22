@@ -102,7 +102,7 @@ fi
 # Check kernel module options
 if [ -f /etc/modprobe.d/zenbook-duo-audio.conf ]; then
     check_ok "Audio modprobe config exists"
-    cat /etc/modprobe.d/zenbook-duo-audio.conf | grep -v "^#" | grep -v "^$" | while read line; do
+    cat /etc/modprobe.d/zenbook-duo-audio.conf | grep -v "^#" | grep -v "^$" | while read -r line; do
         echo "         $line"
     done
 else
@@ -182,8 +182,23 @@ fi
 echo ""
 echo -e "${BLUE}=== Audio Levels ===${NC}"
 
+# ronda 12: sin tarjeta fija 0 — localizar la tarjeta del driver sof-hda-dsp
+# (igual que amp-enable.sh); si no está, avisar y caer a 0
+SND_CARD=""
+for cid in /proc/asound/card*/id; do
+    [ -e "$cid" ] || continue
+    if [ "$(cat "$cid" 2>/dev/null)" = "sofhdadsp" ]; then
+        SND_CARD=$(basename "$(dirname "$cid")" | sed 's/card//')
+        break
+    fi
+done
+if [ -z "$SND_CARD" ]; then
+    SND_CARD=0
+    check_warn "No se localizó tarjeta con id sofhdadsp; usando tarjeta 0"
+fi
+
 # Check ALSA mixer
-MASTER_VOL=$(amixer -c 0 sget Master 2>/dev/null | grep -oP '\[\K[0-9]+%' | head -1)
+MASTER_VOL=$(amixer -c "$SND_CARD" sget Master 2>/dev/null | grep -oP '\[\K[0-9]+%' | head -1)
 if [ -n "$MASTER_VOL" ]; then
     check_ok "Master volume: $MASTER_VOL"
 else
@@ -191,7 +206,7 @@ else
 fi
 
 # Check speaker
-SPEAKER_VOL=$(amixer -c 0 sget Speaker 2>/dev/null | grep -oP '\[\K[0-9]+%' | head -1)
+SPEAKER_VOL=$(amixer -c "$SND_CARD" sget Speaker 2>/dev/null | grep -oP '\[\K[0-9]+%' | head -1)
 if [ -n "$SPEAKER_VOL" ]; then
     check_ok "Speaker volume: $SPEAKER_VOL"
 else
@@ -206,7 +221,7 @@ echo -e "${BLUE}=== Recent Audio Errors ===${NC}"
 AUDIO_ERRORS=$(journalctl -b --no-pager -p err 2>/dev/null | grep -iE "audio|sound|snd|sof|hda|codec" | tail -5)
 if [ -n "$AUDIO_ERRORS" ]; then
     check_warn "Audio-related errors in journal:"
-    echo "$AUDIO_ERRORS" | while read line; do
+    echo "$AUDIO_ERRORS" | while read -r line; do
         echo "         $line"
     done
 else

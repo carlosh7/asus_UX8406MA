@@ -18,10 +18,26 @@
 #include <errno.h>
 #include <stdarg.h>
 
-#define CONF_PATH "/etc/zenbook-duo/zenbook-duo.conf"
+#define CONF_PATH_DEFAULT "/etc/zenbook-duo/zenbook-duo.conf"
 #define KB_VENDOR "0b05"
 #define KB_PRODUCT "1b2c"
-#define USB_DEVICES_PATH "/sys/bus/usb/devices"
+#define USB_DEVICES_PATH_DEFAULT "/sys/bus/usb/devices"
+#define BACKLIGHT_DIR_DEFAULT "/sys/class/backlight"
+
+/* Rutas sustituibles por entorno (ZB_*) para el banco de pruebas
+   (scripts/test-daemon.sh); sin esas variables son las de siempre. */
+static const char *conf_path(void) {
+    const char *v = getenv("ZB_DAEMON_CONF");
+    return (v && *v) ? v : CONF_PATH_DEFAULT;
+}
+static const char *usb_devices_path(void) {
+    const char *v = getenv("ZB_USB_DEVICES");
+    return (v && *v) ? v : USB_DEVICES_PATH_DEFAULT;
+}
+static const char *backlight_dir(void) {
+    const char *v = getenv("ZB_BACKLIGHT_DIR");
+    return (v && *v) ? v : BACKLIGHT_DIR_DEFAULT;
+}
 
 typedef struct {
     int auto_display;
@@ -62,10 +78,20 @@ void log_msg(const char *fmt, ...) {
     va_end(args);
 }
 
-/* Check if keyboard is attached via USB by reading sysfs */
-int keyboard_attached_usb() {
-    DIR *dir = opendir(USB_DEVICES_PATH);
-    if (!dir) return -1;
+/* Check if keyboard is attached via USB by reading sysfs.
+   Devuelve 1 = conectado, 0 = no está, -1 = no se pudo mirar (ronda 12, B9). */
+int keyboard_attached_usb(void) {
+    const char *usb_path = usb_devices_path();
+    DIR *dir = opendir(usb_path);
+    if (!dir) {
+        /* Un fallo de lectura no es "teclado quitado": se avisa (la 1.ª vez y
+           luego cada ~5 min con poll de 2 s) y el llamador deja el estado como esté */
+        static int fails = 0;
+        fails++;
+        if (fails == 1 || fails % 150 == 0)
+            log_msg("WARNING: no se puede leer %s (%s), intento %d", usb_path, strerror(errno), fails);
+        return -1;
+    }
     
     struct dirent *entry;
     int found = 0;
@@ -78,8 +104,8 @@ int keyboard_attached_usb() {
         /* Check if this is a USB device directory */
         char vendor_path[512];
         char product_path[512];
-        snprintf(vendor_path, sizeof(vendor_path), "%s/%s/idVendor", USB_DEVICES_PATH, entry->d_name);
-        snprintf(product_path, sizeof(product_path), "%s/%s/idProduct", USB_DEVICES_PATH, entry->d_name);
+        snprintf(vendor_path, sizeof(vendor_path), "%s/%s/idVendor", usb_path, entry->d_name);
+        snprintf(product_path, sizeof(product_path), "%s/%s/idProduct", usb_path, entry->d_name);
         
         FILE *fv = fopen(vendor_path, "r");
         if (!fv) continue;
@@ -112,12 +138,15 @@ int keyboard_attached_usb() {
     return found;
 }
 
-/* Write value to sysfs file */
+/* Write value to sysfs file. En sysfs la escritura va bufferizada: un error del
+   controlador (dispositivo que desaparece, valor rechazado) suele salir en el
+   cierre, no en fprintf — por eso también se revisa fclose (ronda 12, B9). */
 int sysfs_write(const char *path, const char *value) {
     FILE *fp = fopen(path, "w");
     if (!fp) return -1;
     int ret = fprintf(fp, "%s", value);
-    fclose(fp);
+    if (fflush(fp) != 0) ret = -1;
+    if (fclose(fp) != 0) ret = -1;
     return (ret > 0) ? 0 : -1;
 }
 
@@ -137,6 +166,10 @@ int sysfs_read(const char *path, char *buf, size_t len) {
 /* Execute command (for display management - uses exec) */
 void exec_cmd(const char *cmd, const char *arg1) {
     pid_t pid = fork();
+    if (pid < 0) {
+        log_msg("ERROR: fork() fallo al lanzar %s: %s", cmd, strerror(errno));
+        return;
+    }
     if (pid == 0) {
         /* Child process - session detected via loginctl by duo */
         if (arg1) {
@@ -144,12 +177,15 @@ void exec_cmd(const char *cmd, const char *arg1) {
         } else {
             execlp(cmd, cmd, (char *)NULL);
         }
+        /* Ronda 12 (B9): antes moría mudo con código 127 y nadie sabía por qué
+           la pantalla no cambiaba */
+        int err = errno;
+        log_msg("ERROR: no se pudo lanzar %s: %s", cmd, strerror(err));
         _exit(127);
-    } else if (pid > 0) {
-        /* Parent: wait briefly, then continue */
-        int status;
-        waitpid(pid, &status, WNOHANG);
     }
+    /* Parent: wait briefly, then continue */
+    int status;
+    waitpid(pid, &status, WNOHANG);
 }
 
 void set_display_both() {
@@ -175,6 +211,64 @@ void sync_brightness(const Config *cfg) {
    — `rfkill block` sin tipo falla, y con bloqueo global habría apagado el WiFi.
    El toggle de bluetooth lo hace scripts/toggle-bluetooth.sh vía hotkey F10. */
 
+/* Detecta la retroiluminación de la pantalla principal dentro de bdir: primero
+   el panel eDP-1 con el nombre nuevo del kernel, luego intel_backlight y, solo
+   si ninguno existe, otra "raw" que no sea la de abajo. Nunca asus_screenpad:
+   también es "raw" pero no es una pantalla (es la luz extra del teclado) y el
+   respaldo anterior podía elegirla. Devuelve 1 si encontró una.
+   (Ronda 12, mejora 6.) */
+int detect_main_backlight(const char *bdir, const char *bottom_path, char *out, size_t out_len) {
+    static const char *preferred[] = { "-eDP-1-backlight", "intel_backlight" };
+    char cand[512];
+    size_t i;
+    for (i = 0; i < sizeof(preferred) / sizeof(preferred[0]); i++) {
+        DIR *d = opendir(bdir);
+        if (!d) return 0;
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            if (strstr(e->d_name, preferred[i]) == NULL) continue;
+            snprintf(cand, sizeof(cand), "%s/%s/brightness", bdir, e->d_name);
+            if (access(cand, F_OK) != 0) continue;
+            snprintf(out, out_len, "%s", cand);
+            closedir(d);
+            return 1;
+        }
+        closedir(d);
+    }
+
+    /* Rescate: otra retroiluminación "raw" que no sea la de abajo */
+    DIR *d = opendir(bdir);
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        if (strstr(e->d_name, "screenpad") != NULL) continue;
+        if (strstr(e->d_name, "-eDP-2-backlight") != NULL) continue;
+        char typebuf[512];
+        snprintf(typebuf, sizeof(typebuf), "%s/%s/type", bdir, e->d_name);
+        FILE *ft = fopen(typebuf, "r");
+        if (!ft) continue;
+        char t[32] = {0};
+        if (!fgets(t, sizeof(t), ft)) { fclose(ft); continue; }
+        fclose(ft);
+        if (strncmp(t, "raw", 3) != 0) continue;
+        snprintf(cand, sizeof(cand), "%s/%s/brightness", bdir, e->d_name);
+        if (strcmp(cand, bottom_path) == 0 || access(cand, F_OK) != 0) continue;
+        snprintf(out, out_len, "%s", cand);
+        found = 1;
+        break;
+    }
+    closedir(d);
+    return found;
+}
+
+/* Copia una ruta a un campo de la config solo si cabe entera */
+static void set_path(char *dst, size_t dst_len, const char *src) {
+    if (strlen(src) < dst_len) snprintf(dst, dst_len, "%s", src);
+}
+
 void load_config(Config *cfg) {
     memset(cfg, 0, sizeof(Config));
     cfg->auto_display = 1;
@@ -182,12 +276,12 @@ void load_config(Config *cfg) {
     cfg->auto_bluetooth = 1;
     cfg->battery_limit = 80;
     cfg->poll_interval = 2;
-    strcpy(cfg->brightness_main, "/sys/class/backlight/intel_backlight/brightness");
-    strcpy(cfg->brightness_bottom, "/sys/class/backlight/card1-eDP-2-backlight/brightness");
+    const char *bpath = backlight_dir();
+    snprintf(cfg->brightness_main, sizeof(cfg->brightness_main), "%s/intel_backlight/brightness", bpath);
+    snprintf(cfg->brightness_bottom, sizeof(cfg->brightness_bottom), "%s/card1-eDP-2-backlight/brightness", bpath);
 
     /* Detect the DRM card exposing eDP panels (card0 on older Ubuntu, card1+ newer) */
     char detected_bottom[512] = {0};
-    const char *bpath = "/sys/class/backlight";
     DIR *bdir = opendir(bpath);
     if (bdir) {
         struct dirent *be;
@@ -196,43 +290,25 @@ void load_config(Config *cfg) {
             if (strstr(be->d_name, "-eDP-2-backlight") != NULL) {
                 snprintf(detected_bottom, sizeof(detected_bottom),
                          "%s/%s/brightness", bpath, be->d_name);
-                strcpy(cfg->brightness_bottom, detected_bottom);
+                set_path(cfg->brightness_bottom, sizeof(cfg->brightness_bottom), detected_bottom);
                 break;
             }
         }
         closedir(bdir);
     }
 
-    /* Fallback del principal: si el path por defecto no existe, usar el primer
-       backlight "raw" que no sea el inferior (p.ej. renombres de kernel) */
-    if (access(cfg->brightness_main, F_OK) != 0 && bpath != NULL) {
-        bdir = opendir(bpath);
-        if (bdir) {
-            struct dirent *be;
-            char typebuf[512];
-            while ((be = readdir(bdir)) != NULL) {
-                if (be->d_name[0] == '.') continue;
-                snprintf(typebuf, sizeof(typebuf), "%s/%s/type", bpath, be->d_name);
-                FILE *ft = fopen(typebuf, "r");
-                if (!ft) continue;
-                char t[32] = {0};
-                if (!fgets(t, sizeof(t), ft)) { fclose(ft); continue; }
-                fclose(ft);
-                if (strncmp(t, "raw", 3) != 0) continue;
-                char cand[512];
-                snprintf(cand, sizeof(cand), "%s/%s/brightness", bpath, be->d_name);
-                if (strcmp(cand, cfg->brightness_bottom) != 0) {
-                    strcpy(cfg->brightness_main, cand);
-                    break;
-                }
-            }
-            closedir(bdir);
-        }
+    /* Fallback del principal: si el path por defecto no existe, usar la detectada
+       (p.ej. renombres de kernel) */
+    char detected_main[512] = {0};
+    detect_main_backlight(bpath, cfg->brightness_bottom, detected_main, sizeof(detected_main));
+    if (access(cfg->brightness_main, F_OK) != 0 && detected_main[0] != '\0') {
+        set_path(cfg->brightness_main, sizeof(cfg->brightness_main), detected_main);
     }
 
-    FILE *fp = fopen(CONF_PATH, "r");
+    FILE *fp = fopen(conf_path(), "r");
     if (!fp) {
         log_msg("Config file not found, using defaults");
+        log_msg("Backlights: main=%s, bottom=%s", cfg->brightness_main, cfg->brightness_bottom);
         return;
     }
     
@@ -254,11 +330,19 @@ void load_config(Config *cfg) {
 
     /* If the configured bottom-backlight path doesn't exist, fall back to the detected one */
     if (access(cfg->brightness_bottom, F_OK) != 0 && detected_bottom[0] != '\0') {
-        strcpy(cfg->brightness_bottom, detected_bottom);
+        set_path(cfg->brightness_bottom, sizeof(cfg->brightness_bottom), detected_bottom);
+    }
+    /* Lo mismo para la principal (ronda 12, mejora 6): la config guarda la ruta
+       del día en que se escribió; si el kernel renombró la pantalla, usar la detectada */
+    if (access(cfg->brightness_main, F_OK) != 0 && detected_main[0] != '\0') {
+        log_msg("brightness_main de la config no existe (%s); usando %s",
+                cfg->brightness_main, detected_main);
+        set_path(cfg->brightness_main, sizeof(cfg->brightness_main), detected_main);
     }
     
-    log_msg("Config loaded: auto_display=%d, auto_brightness=%d, poll=%ds",
-            cfg->auto_display, cfg->auto_brightness, cfg->poll_interval);
+    log_msg("Config loaded: auto_display=%d, auto_brightness=%d, poll=%ds, main=%s, bottom=%s",
+            cfg->auto_display, cfg->auto_brightness, cfg->poll_interval,
+            cfg->brightness_main, cfg->brightness_bottom);
 }
 
 void print_usage(const char *prog) {
@@ -295,6 +379,12 @@ int main(int argc, char *argv[]) {
         
         while (running) {
             int kb_usb = keyboard_attached_usb();
+            /* Ronda 12 (B9): "no se pudo mirar" (-1) contaba como "teclado
+               quitado" y el demonio cambiaba de pantalla sin motivo */
+            if (kb_usb < 0) {
+                sleep(cfg.poll_interval);
+                continue;
+            }
             int kb_attached = (kb_usb > 0);
             
             if (last_kb_state != kb_attached) {
@@ -320,7 +410,9 @@ int main(int argc, char *argv[]) {
     }
     else if (strcmp(argv[1], "status") == 0) {
         int kb_usb = keyboard_attached_usb();
-        printf("Keyboard USB: %s\n", kb_usb ? "Attached" : "Not found");
+        /* -1 no es "conectado": es que no se pudo mirar */
+        printf("Keyboard USB: %s\n",
+               kb_usb > 0 ? "Attached" : (kb_usb == 0 ? "Not found" : "Unknown (cannot read USB devices)"));
     }
     else if (strcmp(argv[1], "display-both") == 0) {
         set_display_both();

@@ -76,6 +76,7 @@ mktree() {  # construye $T (sysfs + proc falsos)
 #!/bin/bash
 # -n 1 → comprobación de permisos; --since → escenario j<N>; -f → sigue y suelta líneas
 [ -e "$T/journal_denied" ] && exit 1
+prev=""; for a in "\$@"; do [ "\$prev" = -g ] && printf '%s\n' "\$a" > "$T/watch_pattern.txt"; prev="\$a"; done   # ronda 12: patrón vigilado
 case " \$* " in
     *" -f "*) [ -f "$T/follow.txt" ] && cat "$T/follow.txt"; exit 0 ;;
 esac
@@ -101,7 +102,9 @@ echo "\$*" >> "$T/sudo.log"
 case " \$* " in *" stop pipewire-pulse.socket"*) [ -e "$T/sudo_no_release" ] || rm -f "$T/aplay_busy" ;; esac   # pausar el audio libera la tarjeta (salvo simulación de fallo)
 exit 0
 EOF
-    printf '#!/bin/sh\necho "1 1000 jim seat0 tty2 yes -"\n' > "$T/bin/loginctl"
+    # loginctl con sesión gráfica (ronda 12: el vigía pregunta tipo y nombre, y
+    # descarta la pantalla de login y a los usuarios de sistema)
+    printf '#!/bin/sh\n[ "$1" = list-sessions ] && { echo "1 1000 jim seat0 tty2 yes -"; exit 0; }\ncase "$*" in *" -p Type "*) echo wayland ;; *" -p Name "*) echo jim ;; esac\n' > "$T/bin/loginctl"
     chmod +x "$T/bin/"*
 }
 
@@ -290,6 +293,63 @@ new "$PUP"; : > "$T/aplay_busy"; : > "$T/sudo_no_release"; run probe --hold; rc=
 check "T18 ocupada y no se libera: rc no concluyente" "2" "$rc"
 check "T18 ocupada y no se libera: aviso" "yes" "$(has "$T/logger.log" 'no pude liberar la tarjeta')"
 check "T18 ocupada y no se libera: aun así reanuda" "yes" "$(has "$T/sudo.log" 'start pipewire.socket')"
+rm_t
+
+# --- T19 (ronda 12, M10): candado de usuario -------------------------------------------------
+# /run/zenbook-duo es de root: un usuario común no puede abrir el candado del sistema.
+# Antes: "Permiso denegado" y respuesta engañosa "candado ocupado". Ahora usa un
+# candado propio y prueba igual.
+new ""; mkdir -p "$T/xdg"; chmod 555 "$T/run"
+AG_SYSFS="$T/sys" AG_PROC="$T/proc" AG_RUN="$T/run" AG_PROBE_WAIT=0 \
+    AG_SYSFS_X=1 XDG_RUNTIME_DIR="$T/xdg" PATH="$T/bin:$PATH" \
+    "$SCRIPT" probe > "$T/out.log" 2>&1; rc=$?
+check "T19 candado de usuario: rc (sano)" "0" "$rc"
+check "T19 candado de usuario: avisa que es de usuario" "yes" "$(has "$T/logger.log" 'candado de usuario')"
+check "T19 candado de usuario: no hay permiso denegado" "no" "$(grep -q 'Permiso denegado\|Permission denied' "$T/out.log" && echo yes || echo no)"
+check "T19 candado de usuario: no dice 'otra instancia'" "no" "$(has "$T/logger.log" 'otra instancia')"
+check "T19 candado de usuario: el candado vive en el runtime del usuario" "yes" "$([ -e "$T/xdg/audio-amp-guard.$(id -u).lock" ] && echo yes || echo no)"
+chmod 755 "$T/run"; rm_t
+new "$PUP"; mkdir -p "$T/xdg"; chmod 555 "$T/run"
+AG_SYSFS="$T/sys" AG_PROC="$T/proc" AG_RUN="$T/run" AG_PROBE_WAIT=0 \
+    XDG_RUNTIME_DIR="$T/xdg" PATH="$T/bin:$PATH" \
+    "$SCRIPT" probe > "$T/out.log" 2>&1; rc=$?
+check "T19 candado de usuario: detecta atasco igual (rc 1)" "1" "$rc"
+chmod 755 "$T/run"; rm_t
+
+# --- T20 (ronda 12, mejora 4): la pantalla de login no es la sesión del dueño ----------------
+new ""; touch "$T/aplay_busy"
+printf '#!/bin/sh\n[ "$1" = list-sessions ] && { echo "7 129 gdm seat0 tty1 yes closing"; echo "1 1000 jim seat0 tty2 yes -"; exit 0; }\ncase "$*" in *" -p Type "*) echo wayland ;; *" -p Name "*) case "$2" in 7) echo gdm ;; *) echo jim ;; esac ;; esac\n' > "$T/bin/loginctl"
+chmod +x "$T/bin/loginctl"
+run probe --hold; rc=$?
+check "T20 con saludo + dueño: pausa el audio del DUEÑO" "yes" "$(grep -q -- '-u #1000' "$T/sudo.log" && echo yes || echo no)"
+check "T20 con saludo + dueño: nunca actúa como el saludo" "no" "$(grep -q -- '-u #129' "$T/sudo.log" && echo yes || echo no)"
+check "T20 con saludo + dueño: rc" "0" "$rc"
+rm_t
+new ""; touch "$T/aplay_busy"
+printf '#!/bin/sh\n[ "$1" = list-sessions ] && { echo "7 129 gdm seat0 tty1 yes -"; exit 0; }\ncase "$*" in *" -p Type "*) echo wayland ;; *" -p Name "*) echo gdm ;; esac\n' > "$T/bin/loginctl"
+chmod +x "$T/bin/loginctl"
+run probe --hold; rc=$?
+check "T20 solo saludo: no concluyente (rc 2), nunca falso OK" "2" "$rc"
+check "T20 solo salido: no actúa como el saludo" "no" "$([ -e "$T/sudo.log" ] && grep -q -- '-u #' "$T/sudo.log" && echo yes || echo no)"
+rm_t
+
+# --- T21 (ronda 12, mejora 2): patrón de vigilancia amplio -----------------------------------
+new "" "" "" ""; : > "$T/follow.txt"; run watch; rc=$?
+PAT=$(cat "$T/watch_pattern.txt" 2>/dev/null)
+check "T21 watch registra el patrón vigilado" "yes" "$([ -n "$PAT" ] && echo yes || echo no)"
+check "T21 vigila el timeout clásico" "yes" "$(printf '%s\n' "$PUP" | grep -q -P -- "$PAT" && echo yes || echo no)"
+for msg in "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.1: Wake failed, re-enter hibernate: -42" \
+           "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.1: Timed out waking device" \
+           "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.1: Unable to exit Hibernate." \
+           "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.1: IRQ sync failed to resume: -22"; do
+    check "T21 vigila: ${msg##*: }" "yes" "$(printf '%s\n' "$msg" | grep -q -P -- "$PAT" && echo yes || echo no)"
+done
+for msg in "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.0: Firmware Loaded - Type: spk-prot, Gain: 17" \
+           "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.0: Calibration applied: R0=10293" \
+           "cs35l41-hda spi0-CSC3551:00-cs35l41-hda.0: DSP1: Firmware: 400a4 vendor: 0x2 v.0, 2 algorithms"; do
+    check "T21 ignora mensaje rutinario: ${msg##*: }" "no" "$(printf '%s\n' "$msg" | grep -q -P -- "$PAT" && echo yes || echo no)"
+done
+check "T21 watch con patrón amplio: rc" "0" "$rc"
 rm_t
 
 echo "RESULTADO: $PASS PASS, $FAIL FAIL"

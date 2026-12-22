@@ -1,0 +1,5 @@
+# Intel NPU - accessible by render group
+# Ronda 12: esta regla vivía escrita "a mano" dentro de install.sh; ahora se
+# copia desde el repo como las demás (install.sh y deploy.sh), así equipo y
+# repo no pueden derivar.
+SUBSYSTEM=="accel", KERNEL=="accel*", MODE="0660", GROUP="render"

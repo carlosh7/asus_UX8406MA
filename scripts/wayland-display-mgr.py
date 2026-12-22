@@ -18,7 +18,8 @@ def set_config(mode):
             if 'is-current' in props and props['is-current']:
                 current_mode = mode_info[0]
                 break
-        if not current_mode: current_mode = m[1][0][0]
+        if not current_mode:
+            current_mode = m[1][0][0]
         connector_to_mode[connector] = current_mode
 
     new_lms = []
@@ -28,7 +29,6 @@ def set_config(mode):
     edp2_lm = next((lm for lm in logical_monitors if any(m[0] == 'eDP-2' for m in lm[5])), None)
     
     # Get eDP-1 dimensions and scale from current config
-    w1_log = 1648  # default logical width
     h1_log = 1030  # default logical height
     scale1 = dbus.Double(1.7475727796554565)  # default scale (2880/1648)
     
@@ -40,7 +40,6 @@ def set_config(mode):
             edp1_mode = next((m for m in edp1_info[1] if m[0] == connector_to_mode['eDP-1']), None)
             if edp1_mode:
                 h1_log = int(round(edp1_mode[2] / float(scale1)))
-                w1_log = int(round(edp1_mode[1] / float(scale1)))
 
     if mode == 'top':
         # Only eDP-1 (primary)
@@ -69,7 +68,8 @@ def set_config(mode):
 
     # External screens (preserve their current positions from logical_monitors)
     for lm in logical_monitors:
-        if any(m[0] in ['eDP-1', 'eDP-2'] for m in lm[5]): continue
+        if any(m[0] in ['eDP-1', 'eDP-2'] for m in lm[5]):
+            continue
         new_mons = [dbus.Struct((m[0], connector_to_mode[m[0]], {}), signature='ssa{sv}') for m in lm[5]]
         # Use the existing position from logical_monitors
         new_lms.append(dbus.Struct((lm[0], lm[1], lm[2], lm[3], False, new_mons),

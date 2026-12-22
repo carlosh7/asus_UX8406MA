@@ -6,15 +6,28 @@
 
 LOG="/var/log/thermal-stress-test.log"
 PLATFORM_PROFILE="/sys/devices/platform/asus-nb-wmi/platform-profile/platform-profile-0/profile"
-CPU_ZONE="/sys/class/thermal/thermal_zone13/temp"  # x86_pkg_temp or TCPU
 
-# Find correct thermal zone
+# ronda 12: sin zona fija thermal_zone13 — resolver por tipo, como
+# resolve_cpu_zone en thermal-monitor.sh (x86_pkg_temp y TCPU como segunda)
+CPU_ZONE=""
 for zone in /sys/class/thermal/thermal_zone*/type; do
     if [ "$(cat "$zone" 2>/dev/null)" = "x86_pkg_temp" ]; then
         CPU_ZONE="$(dirname "$zone")/temp"
         break
     fi
 done
+if [ -z "$CPU_ZONE" ]; then
+    for zone in /sys/class/thermal/thermal_zone*/type; do
+        if [ "$(cat "$zone" 2>/dev/null)" = "TCPU" ]; then
+            CPU_ZONE="$(dirname "$zone")/temp"
+            break
+        fi
+    done
+fi
+if [ -z "$CPU_ZONE" ]; then
+    echo "ERROR: no se encontró zona térmica de CPU (x86_pkg_temp ni TCPU); abortando el test." >&2
+    exit 1
+fi
 
 # Find fan
 FAN_SPEED=""
@@ -39,10 +52,10 @@ set_profile() {
 }
 
 record_state() {
-    local temp=$(get_temp)
-    local fan=$(get_fan)
-    local profile=$(get_profile)
-    local cpu_freq=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo "0")
+    local temp; temp=$(get_temp)
+    local fan; fan=$(get_fan)
+    local profile; profile=$(get_profile)
+    local cpu_freq; cpu_freq=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null || echo "0")
     log "  Temp: $((temp/1000))°C | Fan: ${fan} RPM | Profile: $profile | Freq: $((cpu_freq/1000))MHz"
 }
 

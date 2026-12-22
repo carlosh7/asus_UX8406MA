@@ -91,7 +91,12 @@ Unattended-Upgrade::DevRelease "auto";
 
 // Automatically reboot *WITHOUT CONFIRMATION* if
 //  the file /var/run/reboot-required is found after the upgrade
-Unattended-Upgrade::Automatic-Reboot "true";
+// Ronda 12 (decisión del dueño, 2026-12-21): reinicio automático APAGADO.
+// Un reinicio a deshoras sin nadie delante puede dejar trabajo sin guardar,
+// y a los amplificadores CS35L41 a veces solo los cura un APAGADO completo,
+// no un reinicio. Que el reinicio lo decida la persona: el sistema avisa
+// cuando hace falta.
+//Unattended-Upgrade::Automatic-Reboot "false";
 
 // Automatically reboot even if there are users currently logged in
 // when Unattended-Upgrade::Automatic-Reboot is set to true
@@ -100,7 +105,8 @@ Unattended-Upgrade::Automatic-Reboot "true";
 // If automatic reboot is enabled and needed, reboot at the specific
 // time instead of immediately
 //  Default: "now"
-Unattended-Upgrade::Automatic-Reboot-Time "02:00";
+// (Solo surte efecto con Automatic-Reboot "true", que está apagado arriba.)
+//Unattended-Upgrade::Automatic-Reboot-Time "02:00";
 
 // Use apt bandwidth limit feature, this example limits the download
 // speed to 70kb/sec

@@ -17,9 +17,42 @@
 # Rutas sobre-escribibles por entorno (ZB_*) para testear con sysfs simulado.
 # ============================================================================
 
-ALS_PATH="${ZB_ALS_PATH:-$(ls /sys/bus/iio/devices/iio:device*/in_illuminance_raw 2>/dev/null | head -n 1)}"
-BRIGHTNESS_PATH="${ZB_BRIGHTNESS_PATH:-/sys/class/backlight/intel_backlight/brightness}"
-MAX_BRIGHTNESS="${ZB_MAX_BRIGHTNESS:-/sys/class/backlight/intel_backlight/max_brightness}"
+BACKLIGHT_DIR="${ZB_BACKLIGHT_DIR:-/sys/class/backlight}"
+DUO_CONF="${ZB_DUO_CONF:-/etc/zenbook-duo/zenbook-duo.conf}"
+IIO_DIR="${ZB_IIO_DIR:-/sys/bus/iio/devices}"
+
+# Ronda 12 (mejora 6): la pantalla principal se busca por nombre, con el mismo
+# orden que duo y el demonio: lo que diga la config del demonio (brightness_main),
+# si existe; si no, el panel eDP-1 con el nombre nuevo del kernel; si no,
+# intel_backlight. Nunca «la primera de la lista»: ahí vive asus_screenpad.
+function main-backlight-path {     # → ruta de …/brightness de la pantalla principal
+    local p="" f
+    if [ -r "$DUO_CONF" ]; then
+        p=$(sed -n 's#^brightness_main=\([^[:space:]]*\).*#\1#p' "$DUO_CONF" | head -1)
+        if [ -n "$p" ] && [ -r "$p" ]; then echo "$p"; return 0; fi
+    fi
+    for f in "$BACKLIGHT_DIR"/*-eDP-1-backlight "$BACKLIGHT_DIR/intel_backlight"; do
+        if [ -e "$f/brightness" ]; then echo "$f/brightness"; return 0; fi
+    done
+    return 1
+}
+
+# Sensor de luz: el primer dispositivo iio que exponga in_illuminance_raw
+function find-als {
+    local f
+    for f in "$IIO_DIR"/iio:device*/in_illuminance_raw; do
+        if [ -r "$f" ]; then echo "$f"; return 0; fi
+    done
+    return 1
+}
+
+# Rutas fijas solo si las impone el entorno (tests); si no, se buscan al arrancar
+# y se vuelven a buscar en cuanto falten (M8: antes se resolvían una sola vez y,
+# si el controlador tardaba en publicarlas, el servicio quedaba mudo todo el
+# arranque, sin una línea de diario).
+ALS_PATH="${ZB_ALS_PATH:-}"
+BRIGHTNESS_PATH="${ZB_BRIGHTNESS_PATH:-}"
+MAX_BRIGHTNESS="${ZB_MAX_BRIGHTNESS:-}"
 STATE_FILE="/tmp/zenbook-adaptive-brightness.state"
 LOG_FILE="${ZB_LOG_FILE:-/var/log/zenbook-adaptive-brightness.log}"
 
@@ -59,15 +92,60 @@ OVERRIDE_ALS=0
 OVERRIDE_TS=0
 
 log_msg() {
-    echo "[$(date '+%H:%M:%S')] $1" >> "$LOG_FILE"
+    echo "[$(date '+%H:%M:%S')] $*" >> "$LOG_FILE"
 }
 
-get_ambient_light() {
-    [ -f "$ALS_PATH" ] && cat "$ALS_PATH" 2>/dev/null || echo "0"
+# Un fallo que se repite cada ciclo no puede llenar el diario: se avisa la
+# primera vez y luego cada 120 veces (≈10 min a 5 s por ciclo)
+throttled() {
+    [ "$1" -eq 1 ] || [ $(( $1 % 120 )) -eq 0 ]
+}
+
+warn() {     # al diario del script y también al diario del sistema
+    log_msg "ERROR: $*"
+    echo "adaptive-brightness: ERROR: $*" >&2
+}
+
+resolve_als() {          # 0 = hay sensor ahora (lo re-busca si el que había faltaba)
+    local p
+    if [ -n "$ALS_PATH" ] && [ -r "$ALS_PATH" ]; then return 0; fi
+    [ -n "${ZB_ALS_PATH:-}" ] && return 1          # ruta impuesta: no se inventa otra
+    p=$(find-als) || p=""
+    [ -n "$p" ] || return 1
+    ALS_PATH="$p"
+    log_msg "sensor de luz: $p"
+    return 0
+}
+
+resolve_brightness() {   # 0 = hay retroiluminación ahora (ídem)
+    local p
+    if [ -n "$BRIGHTNESS_PATH" ] && [ -e "$BRIGHTNESS_PATH" ]; then return 0; fi
+    [ -n "${ZB_BRIGHTNESS_PATH:-}" ] && return 1
+    p=$(main-backlight-path) || p=""
+    [ -n "$p" ] || return 1
+    BRIGHTNESS_PATH="$p"
+    log_msg "retroiluminación principal: $p"
+    return 0
+}
+
+ALS_MISSES=0
+BR_MISSES=0
+ALS_VALUE=""            # última lectura del sensor (vacía = sin sensor ahora)
+
+# Lee el sensor en el proceso principal (no en un subshell «$(…)»: ahí los
+# contadores de avisos se perderían en cada lectura). 0 = hay lectura.
+read_als() {
+    resolve_als || { ALS_VALUE=""; return 1; }
+    ALS_VALUE=$(cat "$ALS_PATH" 2>/dev/null) || ALS_VALUE=""
+    [ -n "$ALS_VALUE" ]
+}
+
+get_ambient_light() {    # lectura directa, sin buscar ni avisar (compatibilidad)
+    if [ -n "$ALS_PATH" ] && [ -r "$ALS_PATH" ]; then cat "$ALS_PATH" 2>/dev/null || echo ""; else echo ""; fi
 }
 
 get_max_brightness() {
-    cat "$MAX_BRIGHTNESS" 2>/dev/null || echo "400"
+    cat "${MAX_BRIGHTNESS:-${BRIGHTNESS_PATH%/*}/max_brightness}" 2>/dev/null || echo "400"
 }
 
 get_current_brightness() {
@@ -138,9 +216,18 @@ set_brightness() {
 
     local diff=$((target - current))
     if [ "$diff" -gt 5 ] || [ "$diff" -lt -5 ]; then
-        echo "$target" > "$BRIGHTNESS_PATH"
+        # Si la escritura falla no se anota como hecha (antes quedaba "esperado"
+        # un valor que nunca llegó y el ciclo siguiente lo daba por ajuste del usuario)
+        if ! echo "$target" > "$BRIGHTNESS_PATH" 2>/dev/null; then
+            BR_WRITE_FAILS=$((BR_WRITE_FAILS + 1))
+            if throttled "$BR_WRITE_FAILS"; then
+                warn "no se pudo escribir el brillo ($target) en $BRIGHTNESS_PATH"
+            fi
+            return 1
+        fi
+        BR_WRITE_FAILS=0
         EXPECTED_BR=$target
-        log_msg "Brightness: $current -> $target (ALS: $(get_ambient_light))"
+        log_msg "Brightness: $current -> $target (ALS: ${ALS_VALUE:-?})"
     else
         EXPECTED_BR=$current
     fi
@@ -159,19 +246,51 @@ sig_threshold() {
     echo "$rel"
 }
 
+# Ronda 12 (M8): si al arrancar todavía no existe la retroiluminación (el
+# servicio corre antes de que el controlador la publique), se espera en vez de
+# morir: systemd lo reiniciaría cada 10 s y llenaría el diario. Aviso la 1.ª vez
+# y luego cada hora.
+BR_WRITE_FAILS=0
+waits=0
+until resolve_brightness; do
+    waits=$((waits + 1))
+    if [ "$waits" -eq 1 ] || [ $((waits % 120)) -eq 0 ]; then
+        warn "retroiluminación principal no encontrada en $BACKLIGHT_DIR; espero a que aparezca (intento $waits)"
+    fi
+    sleep "${ZB_BACKLIGHT_WAIT:-30}"
+done
+
 # Inicializar
 EXPECTED_BR=$(get_current_brightness)
-SMOOTH_ALS=$(get_ambient_light)
+read_als || true
+SMOOTH_ALS=${ALS_VALUE:-0}
 LAST_APPLY_ALS=$SMOOTH_ALS
 LAST_APPLY_TS=$(date +%s)
 
-log_msg "Adaptive brightness v3 started (initial: ALS=$SMOOTH_ALS, BR=$EXPECTED_BR)"
+log_msg "Adaptive brightness v3 started (initial: ALS=$SMOOTH_ALS, BR=$EXPECTED_BR, sensor=${ALS_PATH:-ausente}, pantalla=$BRIGHTNESS_PATH)"
 echo "Adaptive brightness controller v3 started"
 
 while true; do
     sleep "$CHECK_INTERVAL"
 
-    als=$(get_ambient_light)
+    # Si la retroiluminación desapareció (controlador recargado), volver a buscarla
+    if ! resolve_brightness; then
+        BR_MISSES=$((BR_MISSES + 1))
+        if throttled "$BR_MISSES"; then
+            warn "retroiluminación principal desaparecida ($BRIGHTNESS_PATH); buscando en $BACKLIGHT_DIR"
+        fi
+        continue
+    fi
+
+    if ! read_als; then
+        # Sin sensor este ciclo: no se decide nada con un "0" falso
+        ALS_MISSES=$((ALS_MISSES + 1))
+        if throttled "$ALS_MISSES"; then
+            warn "sensor de luz (in_illuminance_raw) no encontrado en $IIO_DIR; sin él el brillo no se adapta. Sigo buscando en cada ciclo"
+        fi
+        continue
+    fi
+    als=$ALS_VALUE
     case "$als" in ''|*[!0-9]*) continue ;; esac
 
     # Suavizado EMA del sensor (rechaza jitter de lectura)

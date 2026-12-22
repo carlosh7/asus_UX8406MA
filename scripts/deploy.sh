@@ -13,7 +13,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BIN_DIR="/usr/local/bin"
-DIAG=0; RESTART=1
+DIAG=0; RESTART=1; NO_REINICIADOS=""
 for arg in "$@"; do
     case "$arg" in
         --diag) DIAG=1 ;;
@@ -28,7 +28,7 @@ fi
 
 echo "== [1/7] Scripts -> $BIN_DIR =="
 CORE_SCRIPTS="duo bk.py fn-lock.py wayland-display-mgr.py fnlock-toggle.sh zenbook-doctor.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh"
-SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-usb-net-on.sh"
+SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-usb-net-on.sh zenbook-sudoers.sh setup-touch-x11.sh"
 ALL_SCRIPTS=$(printf '%s\n%s\n' "$CORE_SCRIPTS" "$SERVICE_SCRIPTS" | tr ' ' '\n' | sort -u)
 for script in $ALL_SCRIPTS; do
     if [ -f "$REPO_DIR/scripts/$script" ]; then
@@ -77,7 +77,15 @@ if [ "$RESTART" -eq 1 ]; then
     echo "== [5/7] Reinicio de servicios que estaban activos =="
     for svc in $SERVICES; do
         if systemctl is-active "$svc" >/dev/null 2>&1; then
-            systemctl restart "$svc" && echo "  reiniciado: $svc"
+            # Ronda 12: un reinicio fallido se anota y se dice al final. Antes el
+            # «Job for … failed» de systemctl pasaba entre líneas y el cierre
+            # era un «LISTO» como si nada (21-dic: mic-boost.service).
+            if systemctl restart "$svc"; then
+                echo "  reiniciado: $svc"
+            else
+                echo "  ERROR: $svc no pudo reiniciarse — detalles: journalctl -u $svc -n 10"
+                NO_REINICIADOS="$NO_REINICIADOS $svc"
+            fi
         fi
     done
 fi
@@ -102,6 +110,10 @@ if command -v udevadm >/dev/null 2>&1; then
         fi
     done
     udevadm control --reload 2>/dev/null || true
+    # Ronda 12 (N20): los nodos hidraw que ya existan (p. ej. el teclado suelto,
+    # que BlueZ conserva entre reconexiones) cogen los permisos nuevos sin
+    # esperar a que el dispositivo vuelva a aparecer
+    udevadm trigger --action=add --subsystem-match=hidraw 2>/dev/null || true
 fi
 if ls "$REPO_DIR"/config/sysctl/*.conf >/dev/null 2>&1; then
     install -m 644 "$REPO_DIR"/config/sysctl/*.conf /etc/sysctl.d/
@@ -114,13 +126,24 @@ if ls "$REPO_DIR"/config/tlp/*.conf >/dev/null 2>&1; then
     systemctl restart tlp.service 2>/dev/null || tlp start >/dev/null 2>&1 || true
     echo "  TLP del repo aplicado y reiniciado"
 fi
+# Ronda 12 (M11): regla de sudo del brillo al día (la misma pieza que install.sh
+# y el doctor; solo reescribe si las rutas de brillo del kernel cambiaron)
+if "$BIN_DIR/zenbook-sudoers.sh" >/dev/null 2>&1; then
+    echo "  sudoers de brillo al día"
+else
+    echo "  AVISO: no se pudo validar la regla de sudo (se conserva la anterior)"
+fi
 
 echo "== [7/7] Verificación rápida =="
 systemctl --failed --no-legend | head -5
-/usr/local/bin/zenbook-health-check.sh 2>/dev/null | tail -3 || true
+# El revisador imprime unas 60 líneas. Del despliegue interesan las que
+# explican el veredicto (❌ y ⚠️) y el resumen: antes solo salían las 3 últimas,
+# y el aviso o el error concreto quedaban sin verse.
+HC_OUT=$("$BIN_DIR/zenbook-health-check.sh" 2>/dev/null || true)
+printf '%s\n' "$HC_OUT" | grep -E '❌|⚠️|ℹ️|ALL CHECKS PASSED|PASSED with|FAILED:' || true
 
 if [ "$DIAG" -eq 1 ]; then
-    OUT=/tmp/zenbook-diag.txt
+    OUT=$(mktemp /tmp/zenbook-diag.XXXXXX)   # ruta impredecible: lo escribe root
     {
         # Ronda 10 (N1 ronda 9): reportar el driver REALMENTE enlazado a la
         # GPU y los parámetros de ESE módulo — la ronda 6c leía /sys/module/xe
@@ -142,4 +165,12 @@ if [ "$DIAG" -eq 1 ]; then
     echo "Diagnóstico en $OUT"
 fi
 
-echo "LISTO"
+# El cierre dice lo que pasó: «LISTO» solo si todo se reinició y el revisador
+# no marcó errores. Los scripts quedan desplegados en los dos casos.
+if [ -n "$NO_REINICIADOS" ]; then
+    echo "LISTO CON FALLOS: no se reiniciaron:$NO_REINICIADOS — revisar las líneas ❌ de arriba"
+elif printf '%s\n' "$HC_OUT" | grep -q 'FAILED:'; then
+    echo "LISTO CON FALLOS: el revisador de salud marcó errores — revisar las líneas ❌ de arriba"
+else
+    echo "LISTO"
+fi

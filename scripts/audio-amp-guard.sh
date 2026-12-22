@@ -68,6 +68,12 @@ PROC="${AG_PROC:-/proc}"
 RUNDIR="${AG_RUN:-/run/zenbook-duo}"
 AMP_DRIVER="${AG_AMP_DRIVER:-cs35l41-hda}"
 PUP_MSG="${AG_PUP_MSG:-CS35L41_PUP_DONE_MASK}"
+# Ronda 12 (mejora 2): el vigía vigila las demás formas de fallar de los amps
+# (… failed, Timed out waking device, Unable to exit Hibernate, IRQ sync …)
+# además del texto exacto del timeout: si una actualización del kernel lo
+# reformula, antes quedaba ciego para los despertares. Los mensajes rutinarios
+# (Firmware Loaded, Calibration applied…) no disparan nada.
+WATCH_MSG="${AG_WATCH_MSG:-$PUP_MSG|cs35l41.*(ailed|imed out|Unable|IRQ sync|rror)}"
 PROBE_WAIT="${AG_PROBE_WAIT:-1.5}"      # s entre reproducir y leer el kernel log
 REBIND_WAIT="${AG_REBIND_WAIT:-2}"      # s entre desvincular y volver a vincular
 SETTLE="${AG_SETTLE:-4}"                # s tras vincular, antes de probar
@@ -96,7 +102,15 @@ AUDIO_STOP=(pipewire-pulse.socket pipewire.socket pipewire-pulse.service pipewir
 AUDIO_START=(pipewire.socket pipewire-pulse.socket pipewire.service pipewire-pulse.service wireplumber.service)
 
 mkdir -p "$RUNDIR" 2>/dev/null || RUNDIR="$(mktemp -d)"   # /run no escribible sin root
-chmod 755 "$RUNDIR" 2>/dev/null || true
+[ "$(id -u)" -eq 0 ] && chmod 755 "$RUNDIR" 2>/dev/null || true   # solo root: el dueño de una carpeta se daría permiso a sí mismo
+# Archivos transitorios (WAV de prueba, salida de aplay): en la carpeta del
+# sistema si es escribible y, si no, en una propia (ronda 12, M10: un usuario
+# común no puede escribir en /run/zenbook-duo y la prueba se quedaba sin WAV).
+WORKDIR="$RUNDIR"
+if [ ! -w "$RUNDIR" ]; then
+    WORKDIR="$(mktemp -d)"
+    trap 'rm -rf "$WORKDIR"' EXIT
+fi
 PUP_COUNT=0
 AMPS=()
 HDA_PCI=""
@@ -115,7 +129,22 @@ say() {  # siempre al journal (tag amp-guard) y a stderr (la unidad manda stderr
 pause() { [ "$DRY" -eq 1 ] || sleep "$1"; }
 
 # --- Usuario gráfico (notificaciones, audio en pausa) --------------------------
-gui_uid() { loginctl list-sessions --no-legend 2>/dev/null | awk '$4=="seat0"{print $2; exit}'; }
+gui_uid() {  # uid de la sesión gráfica de un usuario normal. Ronda 12 (mejora 4):
+             # la pantalla de login también ocupa seat0 y se tomaba la primera;
+             # con varias sesiones se pausaba el audio del usuario equivocado.
+    local sid _uid user _seat _rest t u
+    while read -r sid _uid user _seat _rest; do
+        t=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
+        case "$t" in wayland|x11) ;; *) continue ;; esac
+        u=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+        [ -n "$u" ] || u="$user"
+        if [ "$(id -u "$u" 2>/dev/null || echo 0)" -ge 1000 ]; then
+            id -u "$u"
+            return 0
+        fi
+    done < <(loginctl list-sessions --no-legend 2>/dev/null)
+    return 1
+}
 as_gui() {  # as_gui <cmd...> — como el usuario de la sesión, con su bus
     local uid; uid=$(gui_uid)
     [ -n "$uid" ] || return 1
@@ -265,7 +294,7 @@ probe() {  # rc 0=enciende  1=atascado  2=no se pudo probar
         || { say "PRUEBA: no puedo leer el kernel log (¿sin root?)"; return 2; }
     [ -n "$(amp_devices)" ] || { say "PRUEBA: no hay amps ($AMP_DRIVER) en sysfs"; return 2; }
     locate_pcm || { say "PRUEBA: sin tarjeta de sonido / PCM analógico"; return 2; }
-    wav="$RUNDIR/probe.wav"; err="$RUNDIR/aplay.err"
+    wav="$WORKDIR/probe.wav"; err="$WORKDIR/aplay.err"
     wav_of "$TONE" "$wav" || { say "PRUEBA: no pude generar el WAV"; return 2; }
     t0=$(date +%s)
     if ! play_direct "$wav" "$err"; then
@@ -365,7 +394,7 @@ write_result() {  # $1=veredicto $2=detalle
 probe_tone_confirm() {  # confirmación audible para el usuario (modo manual --tone);
     local wav err       # requiere la tarjeta libre (audio del usuario en pausa)
     locate_pcm || return 0
-    wav="$RUNDIR/tone.wav"; err="$RUNDIR/aplay.err"
+    wav="$WORKDIR/tone.wav"; err="$WORKDIR/aplay.err"
     make_tone "$wav" || return 0
     say "CONFIRMACIÓN: si escuchas un tono breve, los parlantes funcionan"
     play_direct "$wav" "$err" || say "CONFIRMACIÓN: el tono no pudo reproducirse: $(one_line "$err")"
@@ -428,19 +457,27 @@ trigger() {  # vigía: calma → prueba real (pausando audio si hace falta) → 
 }
 
 watch() {
-    say "VIGÍA: primera prueba en ${WATCH_STARTUP}s; luego vigilando '$PUP_MSG'"
+    say "VIGÍA: primera prueba en ${WATCH_STARTUP}s; luego vigilando '$WATCH_MSG'"
     # Los amps solo fallan cuando algo reproduce: sin esta prueba inicial un
     # arranque mudo pasaría horas sin detectarse.
     pause "$WATCH_STARTUP"
     trigger "arranque"
-    journalctl -k -f -n 0 -o cat -g "$PUP_MSG" 2>/dev/null | while IFS= read -r _line; do
+    journalctl -k -f -n 0 -o cat -g "$WATCH_MSG" 2>/dev/null | while IFS= read -r _line; do
         trigger "fallo PUP"
     done
 }
 
 take_lock() {
-    : >> "$LOCK" 2>/dev/null
-    exec 9>>"$LOCK" || exit 3
+    # Ronda 12 (M10): /run/zenbook-duo es de root. Un usuario común (`probe` sin
+    # sudo) no puede abrir el candado del sistema: fallaba con "Permiso
+    # denegado" y encima respondía "candado ocupado". Usa un candado propio.
+    local lock="$LOCK"
+    if [ ! -w "$RUNDIR" ]; then
+        lock="${XDG_RUNTIME_DIR:-/tmp}/audio-amp-guard.$(id -u).lock"
+        say "AVISO: candado de usuario ($lock): no coordina con el servicio del sistema"
+    fi
+    : >> "$lock" 2>/dev/null
+    exec 9>>"$lock" || { say "no se puede abrir el candado ($lock)"; exit 3; }
     flock -n 9 || { say "otra instancia trabaja ahora mismo"; exit 3; }
 }
 

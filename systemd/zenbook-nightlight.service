@@ -4,6 +4,9 @@ After=graphical.target
 
 [Service]
 Type=oneshot
+# Ronda 12 (B1): espera hasta 45 s a que el dueño inicie sesión; la pantalla de
+# login no cuenta (antes se configuraba al usuario del saludo).
+Environment=NL_WAIT=45
 ExecStart=/usr/local/bin/nightlight.sh auto
 RemainAfterExit=yes
 

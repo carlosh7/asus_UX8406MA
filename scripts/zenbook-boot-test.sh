@@ -93,11 +93,19 @@ fi
 # Test 6: Updates
 echo ""
 echo "6. UPDATES"
-UPDATES=$(apt list --upgradable 2>/dev/null | grep -c upgradable || echo "0")
-if [ "$UPDATES" = "0" ]; then
-    pass "System up to date"
+# ronda 12 (M9): grep -c ya imprime "0" al no haber coincidencias; el || echo "0"
+# añadía otro 0 ("0\n0") y el test fallaba en un sistema al día. Y si apt no
+# responde se dice: «todo al día» y «no pude mirar» no son lo mismo.
+APT_OUT=$(apt list --upgradable 2>/dev/null); APT_RC=$?
+if [ "$APT_RC" -ne 0 ]; then
+    fail "no se pudo consultar apt (código $APT_RC): actualizaciones pendientes desconocidas"
 else
-    fail "$UPDATES paquete(s) pendientes"
+    UPDATES=$(printf '%s\n' "$APT_OUT" | grep -c upgradable)
+    if [ "$UPDATES" -eq 0 ]; then
+        pass "System up to date"
+    else
+        fail "$UPDATES paquete(s) pendientes"
+    fi
 fi
 
 # Test 7: Display
@@ -110,22 +118,31 @@ for card in /sys/class/drm/card*/; do
         break
     fi
 done
-DRM_CARD="${DRM_CARD:-card1}"
-if [ -f "/sys/class/drm/${DRM_CARD}-eDP-1/status" ]; then
-    pass "eDP-1: $(cat "/sys/class/drm/${DRM_CARD}-eDP-1/status")"
+# ronda 12: sin respaldo fijo card1 — si no se detecta, decirlo claramente
+if [ -n "$DRM_CARD" ]; then
+    if [ -f "/sys/class/drm/${DRM_CARD}-eDP-1/status" ]; then
+        pass "eDP-1: $(cat "/sys/class/drm/${DRM_CARD}-eDP-1/status")"
+    else
+        fail "eDP-1 not found"
+    fi
 else
-    fail "eDP-1 not found"
+    fail "tarjeta DRM no detectada (ningún card* con eDP-1)"
 fi
 
 # Test 8: D-Bus access (for light monitor)
 echo ""
 echo "8. D-BUS ACCESS"
-LOGIN_UID=$(id -u "${SUDO_USER:-$USER}" 2>/dev/null || echo 1000)
-DBUS_ADDR="unix:path=/run/user/$LOGIN_UID/bus"
-if [ -S "$DBUS_ADDR" ]; then
-    pass "D-Bus session socket exists"
+# ronda 12: sin asumir UID 1000 — si no se resuelve, mensaje claro
+LOGIN_UID=$(id -u "${SUDO_USER:-$USER}" 2>/dev/null)
+if [ -n "$LOGIN_UID" ]; then
+    DBUS_ADDR="unix:path=/run/user/$LOGIN_UID/bus"
+    if [ -S "$DBUS_ADDR" ]; then
+        pass "D-Bus session socket exists"
+    else
+        fail "D-Bus session socket not found"
+    fi
 else
-    fail "D-Bus session socket not found"
+    fail "no se pudo resolver el UID de sesión (${SUDO_USER:-$USER}); no se comprueba D-Bus"
 fi
 
 # Summary

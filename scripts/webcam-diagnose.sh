@@ -10,7 +10,18 @@ YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 NC='\033[0m'
 
-CAM_DEVICE="/dev/video0"
+# ronda 12: resolver la cámara iterando /dev/video* y saltando los nodos
+# "metadata" (no capturan vídeo); sin nodo de captura se avisa claramente.
+CAM_DEVICE=""
+for vnode in /dev/video*; do
+    [ -e "$vnode" ] || continue
+    VNAME=$(cat "/sys/class/video4linux/$(basename "$vnode")/name" 2>/dev/null)
+    case "$VNAME" in
+        *metadata*) continue ;;
+    esac
+    CAM_DEVICE="$vnode"
+    break
+done
 PASS=0
 WARN=0
 FAIL=0
@@ -37,14 +48,18 @@ else
 fi
 
 # Check video device
-if [ -c "$CAM_DEVICE" ]; then
+# ronda 12: sin nodo de captura válido se avisa en vez de dar por bueno /dev/video0
+if [ -n "$CAM_DEVICE" ] && [ -c "$CAM_DEVICE" ]; then
     check_ok "Video device exists: $CAM_DEVICE"
+elif [ -z "$CAM_DEVICE" ]; then
+    check_fail "No se encontró nodo de captura en /dev/video* (¿solo nodos metadata?)"
 else
     check_fail "Video device not found: $CAM_DEVICE"
 fi
 
 # Check driver
-DRIVER=$(cat /sys/class/video4linux/video0/device/driver/module/drivers/*/module/description 2>/dev/null | head -1)
+CAM_NODE=$(basename "${CAM_DEVICE:-video0}")
+DRIVER=$(cat "/sys/class/video4linux/${CAM_NODE}/device/driver/module/drivers/"*/module/description 2>/dev/null | head -1)
 if echo "$DRIVER" | grep -qi "uvc"; then
     check_ok "Driver: UVC Video"
 else
@@ -79,14 +94,14 @@ if command -v ffmpeg &>/dev/null && [ -z "$USER_PID" ]; then
     
     if echo "$CAPS" | grep -q "Video raw"; then
         check_ok "Raw formats supported"
-        echo "$CAPS" | grep "Video raw" | head -5 | while read line; do
+        echo "$CAPS" | grep "Video raw" | head -5 | while read -r line; do
             echo "         $line"
         done
     fi
     
     if echo "$CAPS" | grep -q "Video codec"; then
         check_ok "Compressed formats supported"
-        echo "$CAPS" | grep "Video codec" | head -5 | while read line; do
+        echo "$CAPS" | grep "Video codec" | head -5 | while read -r line; do
             echo "         $line"
         done
     fi
@@ -121,7 +136,7 @@ if [ -z "$USER_PID" ] && command -v v4l2-ctl &>/dev/null; then
     
     if echo "$CONTROLS" | grep -qi "brightness"; then
         check_ok "Brightness control available"
-        echo "$CONTROLS" | grep -i brightness | while read line; do
+        echo "$CONTROLS" | grep -i brightness | while read -r line; do
             echo "         $line"
         done
     fi
@@ -173,14 +188,18 @@ echo ""
 
 echo -e "${BLUE}=== Test Capture ===${NC}"
 
-if [ -z "$USER_PID" ] && command -v ffmpeg &>/dev/null; then
+if [ -n "$CAM_DEVICE" ] && [ -z "$USER_PID" ] && command -v ffmpeg &>/dev/null; then
     # Try to capture a test frame
     TEST_FILE="/tmp/webcam-test.jpg"
-    
+
+    # ronda 12: borrar el archivo viejo y atender al código de salida; si quedó
+    # uno de una prueba anterior daba "captura correcta" en falso
+    rm -f "$TEST_FILE"
     echo "  Capturing test frame..."
-    timeout 3 ffmpeg -f v4l2 -video_size 1280x720 -i "$CAM_DEVICE" -frames:v 1 -y "$TEST_FILE" 2>/dev/null
-    
-    if [ -f "$TEST_FILE" ]; then
+    CAPTURE_OK=0
+    timeout 3 ffmpeg -f v4l2 -video_size 1280x720 -i "$CAM_DEVICE" -frames:v 1 -y "$TEST_FILE" 2>/dev/null && CAPTURE_OK=1
+
+    if [ "$CAPTURE_OK" -eq 1 ] && [ -f "$TEST_FILE" ]; then
         FILE_SIZE=$(stat -c%s "$TEST_FILE" 2>/dev/null)
         if [ "$FILE_SIZE" -gt 1000 ]; then
             check_ok "Test capture successful (${FILE_SIZE} bytes)"
@@ -191,12 +210,14 @@ if [ -z "$USER_PID" ] && command -v ffmpeg &>/dev/null; then
     else
         check_warn "Test capture failed"
     fi
-    
+
     # Try 1080p
     TEST_FILE_1080="/tmp/webcam-test-1080.jpg"
-    timeout 3 ffmpeg -f v4l2 -video_size 1920x1080 -i "$CAM_DEVICE" -frames:v 1 -y "$TEST_FILE_1080" 2>/dev/null
-    
-    if [ -f "$TEST_FILE_1080" ]; then
+    rm -f "$TEST_FILE_1080"
+    CAPTURE_OK=0
+    timeout 3 ffmpeg -f v4l2 -video_size 1920x1080 -i "$CAM_DEVICE" -frames:v 1 -y "$TEST_FILE_1080" 2>/dev/null && CAPTURE_OK=1
+
+    if [ "$CAPTURE_OK" -eq 1 ] && [ -f "$TEST_FILE_1080" ]; then
         FILE_SIZE=$(stat -c%s "$TEST_FILE_1080" 2>/dev/null)
         if [ "$FILE_SIZE" -gt 1000 ]; then
             check_ok "1080p capture successful (${FILE_SIZE} bytes)"
@@ -243,14 +264,25 @@ echo ""
 
 echo -e "${BLUE}=== Kernel Messages ===${NC}"
 
-UVC_ERRORS=$(dmesg 2>/dev/null | grep -c "uvcvideo.*error\|uvcvideo.*fail" || echo "0")
-if [ "$UVC_ERRORS" -gt 0 ]; then
-    check_warn "Found $UVC_ERRORS UVC error messages"
-    dmesg 2>/dev/null | grep "uvcvideo.*error\|uvcvideo.*fail" | tail -3 | while read line; do
-        echo "         $line"
-    done
+# Ronda 12 (B10/M9): el diario del kernel se lee con journalctl -k y, si no
+# da nada, con dmesg. Con kernel.dmesg_restrict=1 (el valor por defecto en
+# Ubuntu) un usuario normal no puede leer dmesg, y esto decía «sin errores»
+# por no haber podido mirar. Sin el «|| echo "0"» de antes, que producía
+# «0\n0» cuando no había coincidencias y rompía la comparación numérica.
+KLOG_OUT=$(journalctl -k --no-pager 2>/dev/null)
+[ -n "$KLOG_OUT" ] || KLOG_OUT=$(dmesg 2>/dev/null)
+if [ -z "$KLOG_OUT" ]; then
+    check_warn "no se pudo leer el diario del kernel; ejecuta con sudo (kernel.dmesg_restrict)"
 else
-    check_ok "No UVC errors in kernel log"
+    UVC_ERRORS=$(printf '%s\n' "$KLOG_OUT" | grep -c "uvcvideo.*error\|uvcvideo.*fail")
+    if [ "$UVC_ERRORS" -gt 0 ]; then
+        check_warn "Found $UVC_ERRORS UVC error messages"
+        printf '%s\n' "$KLOG_OUT" | grep "uvcvideo.*error\|uvcvideo.*fail" | tail -3 | while read -r line; do
+            echo "         $line"
+        done
+    else
+        check_ok "No UVC errors in kernel log"
+    fi
 fi
 
 echo ""

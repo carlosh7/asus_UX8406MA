@@ -30,7 +30,7 @@ ensure_session_env() {
     if [ -S "/run/user/${uid}/bus" ]; then
         export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${uid}/bus"
         export XDG_RUNTIME_DIR="/run/user/${uid}"
-        export HOME="$(getent passwd "$u" | cut -d: -f6)"
+        export HOME; HOME="$(getent passwd "$u" | cut -d: -f6)"
     fi
     return 0
 }

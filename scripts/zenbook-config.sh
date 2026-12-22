@@ -5,7 +5,24 @@
 # ============================================================================
 
 CONFIG_DIR="/etc/zenbook-duo"
-CONFIG_FILE="$CONFIG_DIR/zenbook-duo.conf"
+# Ronda 12 (M3): archivo PROPIO. Antes usaba zenbook-duo.conf —el mismo del
+# demonio C pero con otras claves—: `save` borraba la config del demonio y cada
+# despliegue borraba lo guardado aquí.
+CONFIG_FILE="$CONFIG_DIR/zenbook-session.conf"
+LEGACY_FILE="$CONFIG_DIR/zenbook-duo.conf"   # instalación vieja con display_mode= dentro
+
+# ¿Hay una sesión gráfica de un usuario normal? (la pantalla de login también es
+# una sesión Wayland: no cuenta)
+have_graphical_session() {
+    local sid t u
+    while read -r sid _rest; do
+        t=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
+        case "$t" in wayland|x11) ;; *) continue ;; esac
+        u=$(loginctl show-session "$sid" -p User --value 2>/dev/null)
+        [ -n "$u" ] && [ "$(id -u "$u" 2>/dev/null || echo 0)" -ge 1000 ] && return 0
+    done < <(loginctl list-sessions --no-legend 2>/dev/null)
+    return 1
+}
 
 echo "=============================================="
 echo "  Zenbook Duo - Persistent Configuration"
@@ -63,24 +80,37 @@ EOF
 restore_config() {
     echo "Restoring configuration..."
     
-    if [ ! -f "$CONFIG_FILE" ]; then
+    # Compatibilidad: una instalación vieja pudo guardar dentro del conf del demonio
+    src="$CONFIG_FILE"
+    if [ ! -f "$src" ] && [ -f "$LEGACY_FILE" ] && grep -q "^display_mode=" "$LEGACY_FILE"; then
+        echo "Leyendo la configuración antigua de $LEGACY_FILE (el próximo save usa $CONFIG_FILE)"
+        src="$LEGACY_FILE"
+    fi
+    if [ ! -f "$src" ]; then
         echo "No configuration file found. Using defaults."
         return
     fi
     
     # Source the config file
-    source "$CONFIG_FILE"
+    source "$src"
     
     # Restore display mode
     if [ -n "$display_mode" ]; then
         echo "Restoring display mode: $display_mode"
-        duo "$display_mode" 2>/dev/null
+        # Ronda 12 (B6): `duo` necesita una sesión gráfica y este servicio corre al
+        # arrancar, antes del login. Antes fallaba callado; ahora lo dice.
+        if have_graphical_session; then
+            duo "$display_mode" 2>/dev/null && echo "  modo de pantalla aplicado" \
+                || echo "  duo no pudo aplicar el modo (¿sin sesión gráfica?)"
+        else
+            echo "  todavía no hay sesión gráfica: el modo lo aplica el demonio (auto_display)"
+        fi
     fi
     
-    # Restore thermal profile
+    # Thermal profile: NO se restaura aquí. zenbook-thermal es el único escritor
+    # del perfil (ronda 10b); este segundo escritor al arrancar lo pisaba una ronda.
     if [ -n "$thermal_profile" ]; then
-        echo "Restoring thermal profile: $thermal_profile"
-        echo "$thermal_profile" | sudo tee /sys/devices/platform/asus-nb-wmi/platform-profile/platform-profile-0/profile >/dev/null 2>&1
+        echo "Thermal profile is managed by zenbook-thermal (not overridden; saved: $thermal_profile)"
     fi
     
     # Restore keyboard backlight

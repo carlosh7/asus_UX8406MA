@@ -23,6 +23,32 @@ echo "  Zenbook Duo - WiFi Diagnostic"
 echo "=============================================="
 echo ""
 
+# --- Kernel log (ronda 12 / B10) --------------------------------------------
+# Con kernel.dmesg_restrict=1 (por defecto en Ubuntu) un usuario normal no lee
+# dmesg; journalctl -k sí es legible para el grupo adm/systemd-journal.
+
+KLOG_OUT=""
+KLOG_FAIL=""
+
+klog_read() {
+    # Diario del kernel: journalctl y, si falla, dmesg. Falla solo si ambas
+    # dan salida vacía Y código distinto de 0.
+    local out rc
+    out=$(journalctl -k --no-pager 2>/dev/null)
+    rc=$?
+    if [ -n "$out" ] || [ "$rc" -eq 0 ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    out=$(dmesg 2>/dev/null)
+    rc=$?
+    if [ -n "$out" ] || [ "$rc" -eq 0 ]; then
+        printf '%s\n' "$out"
+        return 0
+    fi
+    return 1
+}
+
 # --- Hardware Detection -----------------------------------------------------
 
 echo -e "${BLUE}=== Hardware ===${NC}"
@@ -58,7 +84,7 @@ fi
 # Check modprobe config
 if [ -f /etc/modprobe.d/iwlwifi-zenbook.conf ]; then
     check_ok "Custom iwlwifi config exists"
-    cat /etc/modprobe.d/iwlwifi-zenbook.conf | grep -v "^#" | grep -v "^$" | while read line; do
+    cat /etc/modprobe.d/iwlwifi-zenbook.conf | grep -v "^#" | grep -v "^$" | while read -r line; do
         echo "         $line"
     done
 else
@@ -71,12 +97,18 @@ echo ""
 echo -e "${BLUE}=== Connection ===${NC}"
 
 # Get WiFi interface
-WIFACE=$(ip route show default 2>/dev/null | awk '/wlo1/{print $5}' | head -1)
-if [ -z "$WIFACE" ]; then
-    WIFACE="wlo1"
-fi
+# ronda 12: sin nombre fijo (wlan0/wlo1) — primera interfaz con carpeta wireless
+WIFACE=""
+for wdir in /sys/class/net/*/wireless; do
+    if [ -d "$wdir" ]; then
+        WIFACE=$(basename "$(dirname "$wdir")")
+        break
+    fi
+done
 
-if ip link show "$WIFACE" &>/dev/null; then
+if [ -z "$WIFACE" ]; then
+    check_fail "No se detectó ninguna interfaz WiFi (¿modo avión o driver sin cargar?)"
+elif ip link show "$WIFACE" &>/dev/null; then
     check_ok "Interface $WIFACE exists"
     
     # Check if up
@@ -127,24 +159,35 @@ fi
 echo ""
 echo -e "${BLUE}=== Kernel Issues ===${NC}"
 
-LOCKUPS=$(dmesg 2>/dev/null | grep -c "iwlwifi.*stuck\|iwlwifi.*error\|iwlwifi.*firmware" 2>/dev/null || echo "0")
-LOCKUPS=$(echo "$LOCKUPS" | tr -d '[:space:]')
-if [ -n "$LOCKUPS" ] && [ "$LOCKUPS" -gt 0 ] 2>/dev/null; then
-    check_warn "Found $LOCKUPS iwlwifi-related kernel messages"
-    dmesg 2>/dev/null | grep "iwlwifi.*stuck\|iwlwifi.*error\|iwlwifi.*firmware" | tail -3 | while read line; do
-        echo "         $line"
-    done
+# ronda 12 (B10/M9): leer el diario UNA vez (journalctl, respaldo dmesg) y no
+# dar el OK si no se pudo leer nada.
+if KLOG_OUT=$(klog_read); then
+    KLOG_FAIL=""
 else
-    check_ok "No iwlwifi kernel errors detected"
+    KLOG_FAIL=1
 fi
-
-# Check for soft lockups in general
-TOTAL_LOCKUPS=$(dmesg 2>/dev/null | grep -c "soft lockup" 2>/dev/null || echo "0")
-TOTAL_LOCKUPS=$(echo "$TOTAL_LOCKUPS" | tr -d '[:space:]')
-if [ -n "$TOTAL_LOCKUPS" ] && [ "$TOTAL_LOCKUPS" -gt 0 ] 2>/dev/null; then
-    check_warn "Found $TOTAL_LOCKUPS soft lockup events (may affect WiFi)"
+if [ -n "$KLOG_FAIL" ]; then
+    check_warn "no se pudo leer el diario del kernel; ejecuta con sudo (kernel.dmesg_restrict)"
 else
-    check_ok "No soft lockup events detected"
+    LOCKUPS=$(printf '%s\n' "$KLOG_OUT" | grep -c "iwlwifi.*stuck\|iwlwifi.*error\|iwlwifi.*firmware" 2>/dev/null || true)
+    LOCKUPS=$(echo "$LOCKUPS" | tr -d '[:space:]')
+    if [ -n "$LOCKUPS" ] && [ "$LOCKUPS" -gt 0 ] 2>/dev/null; then
+        check_warn "Found $LOCKUPS iwlwifi-related kernel messages"
+        printf '%s\n' "$KLOG_OUT" | grep "iwlwifi.*stuck\|iwlwifi.*error\|iwlwifi.*firmware" | tail -3 | while read -r line; do
+            echo "         $line"
+        done
+    else
+        check_ok "No iwlwifi kernel errors detected"
+    fi
+
+    # Check for soft lockups in general
+    TOTAL_LOCKUPS=$(printf '%s\n' "$KLOG_OUT" | grep -c "soft lockup" 2>/dev/null || true)
+    TOTAL_LOCKUPS=$(echo "$TOTAL_LOCKUPS" | tr -d '[:space:]')
+    if [ -n "$TOTAL_LOCKUPS" ] && [ "$TOTAL_LOCKUPS" -gt 0 ] 2>/dev/null; then
+        check_warn "Found $TOTAL_LOCKUPS soft lockup events (may affect WiFi)"
+    else
+        check_ok "No soft lockup events detected"
+    fi
 fi
 
 # --- Firmware ----------------------------------------------------------------
@@ -152,7 +195,12 @@ fi
 echo ""
 echo -e "${BLUE}=== Firmware ===${NC}"
 
-FW_VERSION=$(dmesg 2>/dev/null | grep "iwlwifi.*firmware.*version" | tail -1 | grep -oP 'version \K\S+')
+# ronda 12: misma fuente del diario del kernel (journalctl → dmesg)
+if [ -n "$KLOG_FAIL" ]; then
+    FW_VERSION=""
+else
+    FW_VERSION=$(printf '%s\n' "$KLOG_OUT" | grep "iwlwifi.*firmware.*version" | tail -1 | grep -oP 'version \K\S+')
+fi
 if [ -n "$FW_VERSION" ]; then
     check_ok "Firmware version: $FW_VERSION"
 else

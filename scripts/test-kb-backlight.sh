@@ -44,8 +44,12 @@ cleanup() { kill "$PID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 
 export PATH="$T/bin:$PATH"
+# ZB_MANUAL_LOCK: la marca de ciclo manual (la deja la tecla F4) también a la
+# carpeta temporal; si no, el banco lee la marca REAL del equipo y falla durante
+# los 5 minutos siguientes a que el dueño pulse F4.
 export ZB_SKIP_CONF=1 ZB_BK_SCRIPT="$T/bk.py" ZB_STATE_FILE="$T/state" \
        ZB_TIMESTAMP_FILE="$T/ts" ZB_LOG_FILE="$T/log" ZB_ALS_PATH="$T/als" \
+       ZB_MANUAL_LOCK="$T/manual" \
        ZB_ACTIVE=0.2 ZB_IDLE_POLL=0.2 INACTIVITY_TIMEOUT=30000
 
 bash "$SCRIPT" >/dev/null 2>&1 &

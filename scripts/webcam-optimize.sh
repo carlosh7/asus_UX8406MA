@@ -91,7 +91,7 @@ echo ""
 # --- Current settings ------------------------------------------------------
 
 echo "[4/4] Current settings:"
-v4l2-ctl -d "$CAM_DEVICE" --list-ctrls 2>/dev/null | while read line; do
+v4l2-ctl -d "$CAM_DEVICE" --list-ctrls 2>/dev/null | while read -r line; do
     echo "  $line"
 done
 

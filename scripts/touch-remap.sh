@@ -24,8 +24,8 @@ resolve_session() {
         fi
         if [ -z "$SESSION_USER" ]; then
             SESSION_USER=$(loginctl list-sessions --no-legend 2>/dev/null | while read -r sid _rest; do
-                local type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
-                local user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
+                local type; type=$(loginctl show-session "$sid" -p Type --value 2>/dev/null)
+                local user; user=$(loginctl show-session "$sid" -p Name --value 2>/dev/null)
                 [ "$type" = "wayland" ] || [ "$type" = "x11" ] && { echo "$user"; break; }
             done)
         fi

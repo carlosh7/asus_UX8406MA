@@ -31,7 +31,7 @@ USER_HOME=$(getent passwd "$REMOVE_USER" 2>/dev/null | cut -d: -f6 || echo "")
 
 echo "This will remove Zenbook Duo Linux from your system."
 echo ""
-read -p "Continue? (y/N): " confirm
+read -r -p "Continue? (y/N): " confirm
 if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
     echo "Aborted."
     exit 0
@@ -68,7 +68,7 @@ echo ""
 echo "[2/5] Removing installed files..."
 
 # Remove binaries (los que instala install.sh; sin nombres legacy que nunca existieron)
-for script in duo bk.py fn-lock.py fnlock-toggle.sh zenbook-doctor.sh wayland-display-mgr.py auto-display.sh start.sh toggle-bluetooth.sh kb-light-cycle.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh setup-touch-x11.sh zenbook-duo zenbook-sendkey amp-enable.sh; do
+for script in duo bk.py fn-lock.py fnlock-toggle.sh zenbook-doctor.sh wayland-display-mgr.py auto-display.sh start.sh toggle-bluetooth.sh kb-light-cycle.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh setup-touch-x11.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh zenbook-usb-net-on.sh zenbook-sudoers.sh zenbook-duo zenbook-sendkey amp-enable.sh; do
     rm -f "$BIN_DIR/$script" 2>/dev/null || true
 done
 echo "  CLI scripts removed from $BIN_DIR"
@@ -77,6 +77,8 @@ echo "  CLI scripts removed from $BIN_DIR"
 for svc in $ALL_SERVICES; do
     rm -f "/etc/systemd/system/$svc" 2>/dev/null || true
 done
+# Ronda 12 (B7): el timer del doctor se deshabilitaba pero su archivo quedaba
+rm -f /etc/systemd/system/zenbook-doctor.timer
 systemctl daemon-reload
 echo "  Systemd services removed"
 
@@ -136,7 +138,7 @@ if [ -n "$USER_HOME" ]; then
     rm -f "$USER_HOME/.config/systemd/user/zenbook-bt-keyboard.service" 2>/dev/null || true
     
     # Ask about EasyEffects profile
-    read -p "  Remove EasyEffects profile? (y/N): " remove_ee
+    read -r -p "  Remove EasyEffects profile? (y/N): " remove_ee
     if [[ "$remove_ee" =~ ^[Yy]$ ]]; then
         rm -f "$USER_HOME/.config/easyeffects/output/ZenbookDuo.json" 2>/dev/null || true
         rm -f "$USER_HOME/.config/easyeffects/output/ZenbookDuo-Spatial.json" 2>/dev/null || true
@@ -146,7 +148,7 @@ if [ -n "$USER_HOME" ]; then
     fi
 
     # Ask about dconf touch mapping
-    read -p "  Remove dconf touch mapping? (y/N): " remove_dconf
+    read -r -p "  Remove dconf touch mapping? (y/N): " remove_dconf
     if [[ "$remove_dconf" =~ ^[Yy]$ ]]; then
         # (M8) dconf reset directo: gsettings reset con schema relocatable y
         # clave separada era sintaxis inválida; y sin bus de sesión no aplicaba

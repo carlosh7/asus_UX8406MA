@@ -48,7 +48,7 @@ m.run_as_session_user = lambda c: cmds.append(c)
 PRESS_F10 = "Event: time 1797881584.413025, type 1 (EV_KEY), code 68 (KEY_F10), value 1"
 REL_F10 = "Event: time 1797881584.520113, type 1 (EV_KEY), code 68 (KEY_F10), value 0"
 PRESS_F7 = "Event: time 1797881584.413025, type 1 (EV_KEY), code 65 (KEY_F7), value 1"
-PRESS_KBD = "Event: time 1797881584.413025, type 3 (EV_ABS), code 1 (ABS_MISC), value 199"
+PRESS_KBD = "Event: time 1797881584.413025, type 3 (EV_ABS), code 40 (ABS_MISC), value 199"   # ABS_MISC = 0x28
 node = "/dev/input/event9"
 m.ZENBOOK_NODES.add(node)
 

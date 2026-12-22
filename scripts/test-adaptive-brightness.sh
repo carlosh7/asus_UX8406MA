@@ -14,9 +14,12 @@ echo 400 > "$MAXF"
 echo 32  > "$BR"
 echo 9053 > "$ALS"
 
-# Determinismo para el test: sin EMA y sin espera mínima entre aplicaciones
+# Determinismo para el test: sin EMA y sin espera mínima entre aplicaciones.
+# HOLD de 4 s (no 2): S3 tiene que ocurrir DENTRO del modo manual, y con 2 s
+# bastaba que la máquina fuese lenta en S2 para que el modo manual venciera
+# antes y S3 saliera con 400 (flake visto al correr todos los bancos juntos).
 export ZB_ALS_PATH="$ALS" ZB_BRIGHTNESS_PATH="$BR" ZB_MAX_BRIGHTNESS="$MAXF" ZB_LOG_FILE="$LOG"
-export ZB_CHECK_INTERVAL=0.05 ZB_STABLE_READS=3 ZB_MANUAL_HOLD_SEC=2
+export ZB_CHECK_INTERVAL=0.05 ZB_STABLE_READS=3 ZB_MANUAL_HOLD_SEC=4
 export ZB_ADAPT_MIN_SEC=0 ZB_EMA_DEN=1
 
 PASS=0; FAIL=0
@@ -70,7 +73,7 @@ assert_br "S3 re-adapta a curva" "276"
 echo "== S4: timeout de HOLD reanuda CONSERVANDO el sesgo del usuario =="
 br_ext 200; cycles 8
 assert_br "S4 manual 200 adoptado" "200"
-sleep 2.5; cycles 10
+sleep 4.5; cycles 10          # más que ZB_MANUAL_HOLD_SEC (4 s)
 assert_br "S4 reanudado mantiene 200 (mismo ALS)" "200"
 if grep -q "se conserva sesgo" "$LOG"; then assert "S4 log timeout+sesgo" "si" "si"; else assert "S4 log timeout+sesgo" "si" "no"; fi
 

@@ -300,7 +300,7 @@ for script in $CORE_SCRIPTS; do
 done
 
 # Service scripts
-SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh fnlock-toggle.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-doctor.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh zenbook-usb-net-on.sh"
+SERVICE_SCRIPTS="auto-display.sh start.sh kb-light-cycle.sh toggle-bluetooth.sh setup-hotkeys.sh mic-boost.sh setup-displays.sh kb-backlight-unified.sh adaptive-brightness.sh thermal-monitor.sh audio-diagnose.sh audio-calibrate.sh wifi-diagnose.sh test_hardware.sh webcam-diagnose.sh webcam-optimize.sh bt-keyboard-mapper.py zenbook-config.sh suspend-backlight.sh nightlight.sh ssd-health.sh fn-lock.sh fnlock-toggle.sh system-health.sh disk-monitor.sh weekly-maintenance.sh zzz-keyboard-light oled-protect.sh webcam-privacy.sh firmware-check.sh zenbook-health-check.sh zenbook-boot-test.sh touch-remap.sh setup-touch-wayland.sh amp-enable.sh zenbook-doctor.sh resume-display.sh resume-audio-repair.sh audio-amp-guard.sh zenbook-usb-net-on.sh zenbook-sudoers.sh setup-touch-x11.sh"
 for script in $SERVICE_SCRIPTS; do
     if [ -f "$REPO_DIR/scripts/$script" ]; then
         cp "$REPO_DIR/scripts/$script" "$BIN_DIR/"
@@ -383,20 +383,16 @@ echo "[9/10] Setting up security and services..."
 
 # Udev rules for keyboard backlight
 # 0660+input (no world-writable): los scripts corren como root o con grupo input.
-cat > /etc/udev/rules.d/99-zenbook-keyboard.rules << EOF
-# ASUS Zenbook Duo Keyboard - group access only (no world access)
-SUBSYSTEM=="usb", ATTR{idVendor}=="0b05", ATTR{idProduct}=="1b2c", MODE="0660", GROUP="input"
-EOF
+# Ronda 12 (B8): se copia la regla del repo — antes se escribía aquí "a mano" y
+# las dos copias acababan derivando.
+install -m 644 "$REPO_DIR/config/udev/99-zenbook-keyboard.rules" /etc/udev/rules.d/99-zenbook-keyboard.rules
 
 # Garantiza acceso a dispositivos de entrada sin sudo (evtest, mapeos)
 getent group input >/dev/null || groupadd input
 usermod -aG input "$INSTALL_USER"
 
-# Udev rules for NPU access
-cat > /etc/udev/rules.d/99-zenbook-npu.rules << 'EOF'
-# Intel NPU - accessible by render group
-SUBSYSTEM=="accel", KERNEL=="accel*", MODE="0660", GROUP="render"
-EOF
+# Udev rules for NPU access (ronda 12, B8: la regla vive en el repo)
+install -m 644 "$REPO_DIR/config/udev/99-zenbook-npu.rules" /etc/udev/rules.d/99-zenbook-npu.rules
 
 # Udev rule for CS35L41 right amplifier
 cp "$REPO_DIR/config/udev/99-zenbook-duo-amp.rules" /etc/udev/rules.d/99-zenbook-duo-amp.rules
@@ -415,42 +411,21 @@ udevadm trigger --action=add --subsystem-match=usb 2>/dev/null || true
 udevadm trigger --action=add --subsystem-match=backlight 2>/dev/null || true
 echo "  Udev rules configured (keyboard, NPU, USB power)"
 
-# Restricted sudoers
+# Restricted sudoers (ronda 12, M11): la genera y valida zenbook-sudoers.sh —la
+# misma pieza que el doctor pasa cada 15 min, para que las rutas de brillo sigan
+# al kernel si este renumera la tarjeta. Sin comodines en argumentos a propósito.
 if [ -n "$INSTALL_USER" ]; then
-    BACKLIGHT_PATHS=""
-    for bl in /sys/class/backlight/*; do
-        if [ -d "$bl" ]; then
-            name=$(basename "$bl")
-            if [ -n "$BACKLIGHT_PATHS" ]; then
-                BACKLIGHT_PATHS="${BACKLIGHT_PATHS}, "
-            fi
-            BACKLIGHT_PATHS="${BACKLIGHT_PATHS}/usr/bin/tee /sys/class/backlight/${name}/brightness"
-        fi
-    done
-
-    cat > /etc/sudoers.d/zenbook-duo << EOF
-# Zenbook Duo - Limited sudo access for hardware control
-# NOTA: sin wildcards en argumentos (evtest/bk/fn-lock eliminados:
-# el usuario pertenece al grupo input y los servicios corren como root).
-$INSTALL_USER ALL=(root) NOPASSWD: /usr/bin/tee /sys/class/power_supply/BAT0/charge_control_end_threshold
-$INSTALL_USER ALL=(root) NOPASSWD: /usr/bin/tee /sys/class/power_supply/BAT1/charge_control_end_threshold
-$INSTALL_USER ALL=(root) NOPASSWD: $BACKLIGHT_PATHS
-$INSTALL_USER ALL=(root) NOPASSWD: /usr/sbin/rfkill block bluetooth
-$INSTALL_USER ALL=(root) NOPASSWD: /usr/sbin/rfkill unblock bluetooth
-EOF
-    chmod 0440 /etc/sudoers.d/zenbook-duo
-    # Validar antes de seguir: un sudoers corrupto rompe sudo para TODO el sistema
-    if ! visudo -cf /etc/sudoers.d/zenbook-duo >/dev/null 2>&1; then
-        echo "  ERROR: sudoers generado inválido — eliminándolo para no romper sudo"
-        rm -f /etc/sudoers.d/zenbook-duo
-        ERRORS=$((ERRORS + 1))
-    else
+    if "$BIN_DIR/zenbook-sudoers.sh" "$INSTALL_USER"; then
         echo "  Sudoers configured for $INSTALL_USER"
+    else
+        echo "  ERROR: no se pudo generar un sudoers válido — se conserva el anterior"
+        ERRORS=$((ERRORS + 1))
     fi
 fi
 
 # Install systemd services
-cp "$REPO_DIR/systemd/"*.service /etc/systemd/system/
+# Ronda 12 (A2): también el .timer — sin él una instalación limpia se queda sin doctor
+cp "$REPO_DIR/systemd/"*.service "$REPO_DIR/systemd/"*.timer /etc/systemd/system/
 # Normalizar permisos de configs del sistema (instalado desde un clone de
 # usuario quedan 0664 → grupo-escribibles bajo root: riesgo + logrotate falla)
 chmod 644 /etc/systemd/system/zenbook*.service /etc/systemd/system/{brightness-sync,battery-limit,mic-boost}.service 2>/dev/null || true
@@ -458,7 +433,10 @@ chmod 644 /etc/systemd/system/zenbook*.service /etc/systemd/system/{brightness-s
 # Set the run-as user on services that need the graphical session
 # (no hardcoded username in the repo; injected at install time)
 if [ -n "$INSTALL_USER" ]; then
-    for unit in zenbook-light-monitor zenbook-bt-keyboard mic-boost; do
+    # Ronda 12 (M1): zenbook-bt-keyboard NO va aquí — su unidad está diseñada para
+    # correr como root y bajar a la sesión ella misma (igual que hace deploy.sh).
+    # Como usuario, su `sudo -u` pedía contraseña y sus acciones morían mudas.
+    for unit in zenbook-light-monitor mic-boost; do
         sed -i "/^\[Service\]/a User=$INSTALL_USER\nGroup=$INSTALL_USER" "/etc/systemd/system/$unit.service"
     done
 fi
