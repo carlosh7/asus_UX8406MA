@@ -670,3 +670,257 @@ dependencias de Python (`usb`, `dbus`, `gi`) están presentes y ya no hace falta
   anterior (el respaldo si uno nuevo rompe algo).
 - El doctor re-activa cualquier unidad deshabilitada y re-aplica atajos y táctil cada
   15 minutos: es su diseño.
+
+### 17.4 Resolución (ronda 12, ejecutada el 2026-12-21 con luz verde del dueño)
+
+**Pedido**: «resuelve todos los fallos, los serios, los medios, y todos los que
+encuentres». Todo lo de 17.1, las mejoras de 17.2 y las decisiones de 17.3 están
+atendidos. Cada arreglo trae su banco; `./scripts/test-all.sh` los pasa juntos:
+**27 bancos, 661 comprobaciones, 0 fallos**. Comprobaciones estáticas, también en
+verde: `bash -n` (71 guiones + `duo`), `shellcheck --rc=.shellcheckrc -S warning`,
+SC2155/SC2162 en 0 en todo el repo, `ruff --select E9,F,B`, `bandit` (0 medios/
+altos), `gcc -Wall -Wextra -Wshadow -Wformat=2 -fanalyzer -Werror` al demonio,
+`systemd-analyze verify` a las 18 unidades.
+
+**Verificado en vivo el 2026-12-21** (despliegue del dueño a las 17:32): traductor
+v3 leyendo el teclado por evdev y ningún proceso `evtest`; `tlp-stat -u` con los
+cuatro IDs en la denylist y «Exclude bluetooth = enabled»; `zenbook-sudoers.sh
+--check` rc=0; amps OK. Ese despliegue destapó N16–N18 (abajo), arreglados después.
+**Segundo despliegue del dueño (21-dic, ~18:00)**: `mic-boost.service` se reinició
+bien, cierre «LISTO» y, entre las unidades fallidas, solo queda
+`apport-autoreport.service` (otro proyecto). Destapó N19. **Tercer despliegue
+(18:08) y reinicio (18:09:44)**: los cuatro scripts quedaron iguales al repo y, tras
+arrancar, los 12 servicios activos y habilitados, ninguna unidad fallida, el doctor
+en «todo OK», el traductor v3 sin `evtest`, y `mic-boost.service` aplicó el impulso
+a los 10 s de arrancar (esperó a PipeWire), en el nodo 63 —antes era el 59— y
+verificado con el valor real. Con el teclado suelto se destapó N20 (abajo): sus
+piezas nuevas (`bk.py`, `fn-lock.py`, la regla udev y el re-disparo de `deploy.sh`)
+llegaron con **un cuarto despliegue** (18:51). **Verificado en vivo con el teclado
+suelto**: el dueño confirma que la luz enciende; `/dev/hidraw0` (la instancia de
+teclas) queda `root:input` por la regla nueva; como su usuario se lee el informe
+de vuelta (`5a ba c5 c4 01 …`, nivel 1); F4 deja marca de ciclo manual y dispara
+`bk.py` (evidencia indirecta de que funciona suelto).
+**Quinto despliegue (19:17:15)**: `bk.py`, `fn-lock.py`, el gestor de la luz, el
+gancho de despertar y el revisador de salud instalados iguales al repo; la regla udev
+también. El re-disparo de `hidraw` de `deploy.sh` se ejecutó (los nodos `/dev/hidraw*`
+quedaron con esa hora) y ningún servicio se resintió. El demonio de pantallas reaccionó
+en 1–2 s a cada acople y desacople del teclado («Keyboard detached → both»,
+«attached → top»). La pregunta del dueño sobre si las automatizaciones están
+calibradas destapó N22 (abajo): arreglado en el repo y llevado al equipo con el
+**sexto despliegue (19:59:56)**. Todo instalado igual al repo; rótulo «Thermal Monitor
+v5» a las 20:00:02 con «Hysteresis: 10°C · media de 5 lecturas · permanencia: subir 3
+ciclos, bajar 20 · mínimo entre cambios: 60 s»; los 12 servicios activos y nada fallado
+salvo `apport-autoreport`. En sus primeros 90 s: 0 cambios de perfil, `balanced`,
+ventilador de 3.300 a 4.200 rpm (el v4, en sus últimos minutos: 82–94 °C a 5.900 rpm y
+tres cambios en 90 s). Falta verlo a lo largo de un día.
+
+| # | Qué se hizo | Prueba |
+|---|---|---|
+| A1 | Traductor reescrito (v3): lee `/dev/input/eventN` directo (24 bytes por evento), sin `evtest`; red de seguridad en el bucle; la fila F ya no lo tira (contador + registro) | `test-bt-mapper-robust` 30 · `test-bt-mapper-ghost` 20 · `test-bt-mapper-user` 5 |
+| A2 | `install.sh` copia también `*.timer` | revisión de código (el doctor lo rehabilita: caso J del banco) |
+| A3 | `mic-boost.sh` espera a PipeWire (hasta 90 s), verifica leyendo el valor en el sitio donde está (N17) y lo aplica el doctor una vez por sesión | `test-mic-boost` 29 · `test-zenbook-doctor` 28 |
+| M1 | `install.sh` ya no pone `User=` en el traductor | revisión de código |
+| M2 | `make install` deja la config como `.dist` y no pisa la del equipo | revisión de `daemon/Makefile` |
+| M3 | `zenbook-config.sh` usa `zenbook-session.conf`; lee el archivo viejo si existe | revisión de código |
+| M4 | `toggle-bluetooth.sh` comprueba el estado real, usa `sudo -n`, enciende el adaptador tras desbloquear y sale con error si no logró | `test-toggle-bluetooth` 27 |
+| M5 | `audio-calibrate.sh` busca tarjeta, controles y nodos de PipeWire por nombre | `test-audio-calibrate` 21 |
+| M6 | `brightness-sync` con `Restart=always`; el vigilante re-detecta la pantalla, reintenta y ya no pierde el último cambio (inotify en modo monitor) | `test-duo-backlight` 30 |
+| M7 | TLP: teclado y Bluetooth fuera del autosuspend; claves muertas fuera de la plantilla | `test-tlp-config` 10 |
+| M8 | Térmica, brillo adaptativo y luz del teclado vuelven a buscar sus sensores y lo dicen en el diario | `test-thermal-monitor` 32 · `test-adaptive-brightness-paths` 26 · `test-kb-backlight-bt` 21 |
+| M9 | Fuera el `\|\| echo "0"` tras `grep -c` (arranque, WiFi, webcam) | `test-diagnose-klog` 16 |
+| M10 | Vigía de audio: candado en carpeta escribible cuando no es root; sesión correcta; patrón ampliado | `test-audio-amp-guard` 106 |
+| M11 | Regla de sudo generada desde el equipo (`zenbook-sudoers.sh`), validada con `visudo`, regenerada por el doctor y `deploy.sh` | `test-zenbook-sudoers` 26 |
+| M12 | `setup-touch-x11.sh` con el mapeo verificado (425B→eDP-1, 425A→eDP-2) | `test-setup-touch-x11` 6 |
+| B1 | Luz nocturna espera a la sesión del dueño (no la pantalla de login) | `test-nightlight-session` 17 |
+| B2 | `oled-protect.sh`: `idle-delay` real con `gsettings`, entorno de sesión reconstruido, `--dry-run` | `test-oled-protect` 12 |
+| B3 | Mantenimiento semanal: sin snapd no muere, entiende «disabled», `--dry-run`, y **guardia real** del kernel de respaldo (ver N6) | `test-weekly-maintenance` 22 |
+| B4 | `bk.py`: la caché de la MAC vive en la carpeta del usuario, modo 600. La orden por Bluetooth acabó yendo por el núcleo, con lectura de vuelta (N20) | `test-bk` 44 |
+| B5 | Teclado por Bluetooth reconocido por la luz del teclado y por el gancho de despertar (que ahora espera a que vuelva) | `test-kb-backlight-bt` 21 |
+| B6 | `zenbook-config` no restaura el modo de pantalla sin sesión (lo dice) | revisión de código |
+| B7 | `uninstall.sh` borra también el timer del doctor | revisión de código |
+| B8 | Las reglas udev de teclado y NPU se copian del repo | revisión de código |
+| B9 | Demonio en C: un error de lectura ya no es «teclado quitado»; `status` con tres estados; se revisa `fclose`; fallas de `fork`/`exec` quedan en el diario | `test-daemon` 27 |
+| B10 | Diagnósticos leen `journalctl -k` antes que `dmesg` y dicen si no pudieron mirar | `test-diagnose-klog` 16 |
+| B11 | 57 sitios convertidos («declarar; asignar», `read -r`); SC2155 y SC2162 **vuelven a estar activas** en `.shellcheckrc` | `shellcheck --rc=.shellcheckrc -i SC2155,SC2162` en todo el repo → 0 |
+| 17.2-1..7 | Traductor sin `evtest` · vigía con patrón ampliado · teclas ignoradas con código y tipo · sesión correcta en el vigía · `doctor-ignore` · pantalla principal dinámica en `duo`, brillo adaptativo y demonio · regla de sudo regenerada | los bancos de arriba |
+| 17.3 | Reinicio automático **apagado** en la plantilla · kernel de respaldo protegido · `doctor-ignore` para respetar lo apagado a propósito | `test-tlp-config` · `test-weekly-maintenance` · `test-zenbook-doctor` |
+| N20 | Luz del teclado por Bluetooth por el núcleo, con lectura de vuelta; regla udev que casa con el HID Bluetooth; `fn-lock.py` para en la primera instancia | `test-bk` 48 · `test-fn-lock-bt` 17 |
+| N15–N19 | Revisador de salud con la verdad y con banco · doctor con resumen honesto · impulso del micrófono verificado donde está · `deploy.sh` dice «LISTO CON FALLOS» y enseña los ❌/⚠️ · el salto a usuario conserva el contexto de sesión | `test-zenbook-health-check` 49 · `test-zenbook-doctor` 28 · `test-mic-boost` 29 · `test-audio-calibrate` 21 |
+| N21 | Los dos bancos de la luz llevan la marca de ciclo manual a su carpeta temporal (leían la real) | `test-kb-backlight` 6 · `test-kb-backlight-bt` 21 |
+| N22 | Revisor térmico v5: decide sobre la media de 15 s, exige que se sostenga (subir 9 s, bajar 60 s), histéresis 10 °C y mínimo 60 s entre cambios | `test-thermal-monitor` 32 · traza real reproducida a velocidad real: 3 cambios el desplegado, 0 el nuevo |
+
+**Hallazgos nuevos durante la ejecución** (no estaban en 17.1; todos arreglados):
+
+- **N1 · Plantilla TLP con claves muertas.** `USB_EXCLUDE_BT` y `BT_PWR_ON_*` no
+  existen en TLP 1.8 (el de Ubuntu 26.04) y `WiFi_PWR_ON_*` iba con minúsculas: el
+  lector de TLP solo acepta nombres en mayúsculas y las saltaba sin avisar.
+  Evidencia: `tlp-stat -c` no listaba las de WiFi; `grep -r BT_PWR_ON /usr/share/tlp`
+  → 0 usos. Corregido y vigilado por `test-tlp-config.sh`.
+- **N2 · El respaldo del demonio podía elegir `asus_screenpad`.** `asus_screenpad`
+  también es de tipo «raw» y queda primero en `/sys/class/backlight`; el código de
+  rescate tomaba «la primera raw que no fuese la de abajo». Ahora busca eDP-1,
+  `intel_backlight` y descarta screenpad (casos C3 y C6 de `test-daemon.sh`).
+- **N3 · Térmica: un cambio de perfil que no se lograba no se reintentaba.** El
+  intento se anotaba como hecho y, con la temperatura quieta, no volvía a probarse.
+  Ahora queda «pendiente» hasta aplicarse (caso 3 y 3b de `test-thermal-monitor.sh`).
+- **N4 · `duo sync-backlight` apagaba la de abajo si no podía leer la de arriba**
+  (una lectura fallida daba «0»). Ahora sale con error sin tocar nada (caso B4).
+- **N5 · El vigilante de brillo perdía el último cambio** de una ráfaga de teclas
+  (arrancaba un `inotifywait` nuevo por evento). Ahora vigila en modo continuo.
+- **N6 · El filtro de kernels del mantenimiento no protegía nada.** La primera
+  versión pasaba a `apt-get autoremove` solo la lista sin kernels, pero
+  «autoremove <paquete>» sigue barriendo todo lo automático — comprobado en vivo:
+  `apt-get -s autoremove bash-completion` elimina 3 paquetes, no 1. Corregido: se
+  simula antes y, si el kernel en uso o el de respaldo van a salir, no se retira nada.
+  **Corrección a 17.3**: apt ya protege por sí solo el kernel en uso y los dos más
+  recientes (`APT::VersionedKernelPackages`); el riesgo real era otro, pero la
+  guardia se deja para que no dependa de la configuración de apt.
+- **N7 · `bk.py`: la comprobación por texto de bluetoothctl daba falsos fallos.**
+  Con BlueZ 5.85 la orden tecleada por tubería sale recortada en pantalla y un
+  atributo inexistente no produce ningún error — no hay texto fiable. Por eso se
+  pasó a D-Bus.
+- **N8 · La caché de la MAC se escribía con 644 y luego se rechazaba** por no ser
+  600: nunca se usaba y se consultaba `bluetoothctl` en cada ciclo. Ahora 600 desde
+  el principio, con dueño y sin enlaces (O_NOFOLLOW).
+- **N9 · La carpeta del estado (`/var/lib/zenbook-duo`) solo la creaba `install.sh`**;
+  un equipo puesto al día solo con `deploy.sh` no la tenía y las escrituras fallaban
+  calladas. Ahora la crean los propios scripts.
+- **N10 · `zenbook-boot-test.sh` decía «sistema al día» si apt no respondía.** Ahora
+  lo dice (caso B3 de `test-diagnose-klog.sh`).
+- **N11 · Diagnóstico WiFi y webcam: el conteo roto (M9) seguía en webcam.**
+- **N12 · Python**: variable sin usar en el traductor (propia de esta ronda) y una
+  muerta más dos `if …: sentencia` en `wayland-display-mgr.py`. `ruff --select E9,F,B`
+  limpio.
+- **N13 · Bancos**: `test-resume-display.sh` dejaba su carpeta en `/tmp` y
+  `test-adaptive-brightness.sh` era inestable al correr con los demás (ventana
+  manual de 2 s). Corregidos; añadido `scripts/test-all.sh`.
+- **N14 · Documentación errónea**: `docs/TROUBLESHOOTING.md` decía que
+  `touch /var/run/reboot-required` *impide* el reinicio (lo provoca) y recomendaba
+  `auto-cpufreq`, que el propio instalador retira. Corregido. `STRUCTURE.md` estaba
+  desactualizado: ahora lo genera `scripts/gen-structure.py`.
+- **N15 · El revisador de salud (`zenbook-health-check.sh`), que es la última puerta
+  de `deploy.sh`, daba por bueno lo que no miraba y no tenía banco.** El «✅ Mic
+  volume: 1.00» salía igual con o sin impulso (wpctl enseña el volumen normal, no
+  los `channelVolumes` donde va el impulso). Y más: el teclado solo contaba por USB
+  (por Bluetooth avisaba «no conectado»); la pantalla se buscaba en una ruta que no
+  existe (`card*/eDP-1`) y solo aparecía por el valor por defecto `card1`; la zona
+  térmica solo como `x86_pkg_temp` y el perfil solo en `platform-profile-0`; el
+  límite de carga, fijo a 80 en vez de la config del dueño; el vigía de audio fuera
+  de la lista de servicios; si apt no respondía, «sistema al día»; y la pantalla de
+  login podía salir como «usuario gráfico». Todo corregido. Banco nuevo
+  `test-zenbook-health-check.sh` (49): sysfs simulado con `ZB_SYSFS`; el revisador
+  solo lee (el caso A10 comprueba que no escribió nada).
+- **N16 · El doctor cerraba con «RESUMEN: todo OK» aun con errores sin resolver.**
+  Visto en vivo a las 17:33: «ERROR: mic-boost no pudo reiniciarse» y dos segundos
+  después «todo OK». Ahora los cuenta, el resumen dice la verdad y avisa en
+  pantalla (caso K del banco).
+- **N17 · `mic-boost.sh` comprobaba el impulso donde no está.** El volumen de un nodo
+  de audio vive en `info.params.Props`; en `info.props` es siempre None. Con el
+  impulso bien puesto, la primera versión respondía «no se refleja» y el servicio
+  fallaba —el fallo del despliegue de las 17:32—. Ahora se lee el sitio correcto y,
+  además, el valor tiene que ser el impulso (≥ 9,9 por canal): si algo lo pisa, se
+  dice (casos 6 a 10 del banco). Verificado en vivo: `impulso del micrófono aplicado
+  (nodo 59: channelVolumes=[10.0, 10.0])`.
+- **N18 · `deploy.sh` terminaba en «LISTO» con un servicio sin reiniciar**, y del
+  revisador solo enseñaba las 3 últimas líneas: el error o el aviso concreto quedaba
+  fuera de pantalla (por eso el «1 warning(s)» del despliegue de las 17:33 no se
+  puede atribuir a nada). Ahora lista los reinicios fallidos, muestra las líneas
+  ❌/⚠️ y cierra con «LISTO CON FALLOS» cuando algo falló.
+- **N19 · El salto del revisador a tu usuario perdía el contexto de sesión.** En el
+  segundo despliegue salió «⚠️ Mutter display config not reachable», con el
+  escritorio sano. `sudo -u <dueño>` arranca el comando con un entorno limpio, sin
+  la dirección del bus de sesión, y sin ella gdbus no puede hablar con Mutter
+  (medido en el equipo: `Cannot autolaunch D-Bus without X11 $DISPLAY`; con la
+  dirección pasada a mano, rc=0). Era un aviso falso en **cada** despliegue (y era,
+  casi con seguridad, el «1 warning(s)» del primero). `as_user` ahora pasa bus y
+  carpeta de sesión; el banco lo reproduce con un doble de `sudo` que limpia el
+  entorno (caso J). El mismo hueco en `audio-calibrate.sh` (el instalador lo lanza
+  igual): sin `XDG_RUNTIME_DIR` no encontraba PipeWire y los volúmenes no se fijaban
+  sin decirlo; ahora lo deriva del uid, como `mic-boost.sh`. Verificado en vivo el 21-dic a las 18:17: el revisador bajo
+  `sudo` da `✅ ALL CHECKS PASSED`.
+- **N20 · La luz del teclado por Bluetooth no funcionaba, y el fallo era invisible.**
+  Visto en vivo el 21-dic (teclado desprendido): `bk.py 1` →
+  `org.bluez.Error.NotAuthorized`. Gracias a B4 el fallo se ve (antes salía
+  «enviado»). Diagnosticado con el teclado suelto y una traza de `btmon`:
+  - La orden es el informe HID 0x5A (15 bytes de datos, igual que por USB); por
+    Bluetooth vive dentro del servicio HID del teclado (referencia de informe 0x5A,
+    tipo feature), que BlueZ reserva para su perfil de teclado y exporta de solo
+    lectura (`ExportClaimedServices=read-only`, por defecto): rechaza la escritura
+    por D-Bus **sin enviarla**.
+  - El camino que llega es el del núcleo: el informe se escribe en el hidraw del
+    teclado (`HIDIOCSFEATURE`) y BlueZ se lo entrega por dentro. Verificado en
+    vivo: el teclado contesta «Write Response», la luz se enciende y se apaga, y
+    el nivel leído de vuelta es el enviado.
+  - El hidraw era solo de root: `99-zenbook-keyboard-bt.rules` casaba por
+    `ATTRS{idVendor}`/`idProduct`, que un HID por Bluetooth no tiene. Ahora casa
+    por el modalias del HID (y por su `uevent`, de respaldo) y `deploy.sh`
+    re-aplica la regla a los nodos que ya existan.
+  - `bk.py`: camino del núcleo primero, con lectura de vuelta (no dice «set to
+    level» si el teclado no devuelve el nivel pedido); el D-Bus queda como último
+    recurso, con la explicación del `NotAuthorized`. La ruta
+    `service001b/char003b`, escrita a mano, ya no es el camino normal.
+  - `fn-lock.py` mandaba su orden a las **dos** instancias HID del teclado (teclas
+    y táctil): a la del táctil le sobra el informe y BlueZ apuntaba un error por
+    intento (uno por minuto). Ahora para en la primera que acepta. Además llevaba
+    `/dev/` escrita a mano: su banco lo pilló intentando abrir el dispositivo real
+    (sin llegar a escribir: sin root, permiso denegado).
+  - Lección de la orden: `HIDIOCSFEATURE(len)` lleva el tamaño DENTRO del número
+    (`0xc0104806` para 16 bytes); con otro tamaño se ejecuta OTRA orden (la
+    primera prueba en vivo hizo una lectura en vez de una escritura).
+  - El orden de las dos instancias cambia entre conexiones (en una viene el táctil
+    primero): con «la primera que acepte» cada orden probaba antes el táctil y
+    BlueZ seguía apuntando un error por intento. Ahora se elige la instancia de
+    teclas por su grupo en el modalias (`g0001`) en `bk.py` y `fn-lock.py`.
+  Bancos: `test-bk` 48 (arrancador que sustituye `ioctl`) · `test-fn-lock-bt` 17.
+- **N21 · Dos bancos leían estado REAL del equipo.** `test-kb-backlight` y
+  `test-kb-backlight-bt` arrancaban el gestor de la luz sin sustituir la marca de
+  ciclo manual (`ZB_MANUAL_LOCK`), así que en los 5 minutos siguientes a que el
+  dueño pulse F4 el gestor simulado entraba en «ajuste manual» y los bancos
+  fallaban sin que nada hubiera cambiado (visto el 21-dic a las 18:57: 6 fallos).
+  Probado con el reloj fingido: el banco viejo falla con esos 5 fallos y el
+  arreglado pasa 21/21.
+- **N22 · El revisador térmico iba a tumbos.** `zenbook-thermal` decidía el perfil
+  sobre UNA lectura cada 3 s. Con carga ligera a rachas la temperatura del 185H salta
+  62 ↔ 96 °C entre una lectura y la siguiente, y los umbrales (82 °C para subir, 77 °C
+  para bajar) caen en medio del salto: subía a `performance` con la primera lectura
+  alta y bajaba con la primera baja, con el mínimo de 30 s como único freno. Medido el
+  21-dic: **274 cambios de perfil en el día** (105 en los 74 primeros minutos tras el
+  reinicio de las 18:09; 10 entre las 19:16 y las 19:23), ventilador de 3.700 a 6.200 rpm
+  y otra vez abajo. La ronda 12 lo agravó sin quererlo: el reintento «pendiente» de
+  M8 hizo que cada cambio cayera justo al cumplirse el mínimo. Además el perfil
+  `performance` es el que **más** calienta (tabla de la cabecera del guion: 99–101 °C
+  con frenadas; ese día, media 87,5 °C, punta 104 °C y ~78 frenadas térmicas por
+  segundo contadas por el núcleo con carga ligera), así que el revisor elegía el más
+  caliente justo cuando hacía calor. TLP no escribe ese perfil (lo lleva comentado):
+  el único escritor es el revisador, y el equipo arranca en `balanced`.
+  Arreglo (v5): se decide sobre la **media de 5 lecturas (15 s)** y nada se decide con
+  la ventana incompleta; un cambio exige que la media lo pida **3 ciclos seguidos
+  para subir (9 s; unos 20 s contando la ventana) y 20 para bajar (60 s; unos 75 s
+  con la ventana)**; histéresis de 10 °C (la media también se
+  mueve 76 ↔ 84 °C con carga moderada); mínimo de 60 s entre cambios. Se conserva el
+  reintento del cambio fallido de M8. Umbrales calibrados 68/82 °C, intactos.
+  Evidencia: banco de 32 en 5 pasadas iguales; sobre una traza real de 176 s
+  (`docs/thermal-trace-2026-12-21.csv`) reproducida a velocidad real, el guion
+  desplegado cambia de perfil 3 veces y el nuevo 0; batería 661. El banco cazó dos
+  errores de la primera versión del arreglo: la media se calculaba en un subshell
+  (`$(…)`) y no acumulaba, y con la ventana incompleta un arranque en calor subía el
+  perfil sin haberlo decidido.
+  Observación que no es software: en reposo el equipo marca 62–65 °C con el
+  ventilador a 3.700 rpm y con carga ligera pega puntas de 90–104 °C. Conviene una
+  limpieza física (polvo en el disipador, pasta); desde el software no se ve.
+
+**NO VERIFICADO en vivo**:
+
+1. El revisor térmico v5 (N22) a lo largo de un día: ya está desplegado y arrancó
+   bien (arriba), pero el fin del vaivén se confirma con horas de uso:
+   `grep -c 'Profile: .* -> ' /var/log/zenbook-thermal.log` debe mostrar unos pocos
+   cambios por hora, no uno por minuto.
+2. La elección de la instancia de teclas por su grupo (`bk.py`, `fn-lock.py`): ya
+   desplegada (19:17:15), pero el teclado está acoplado desde antes; falta la prueba
+   con él suelto (ninguna línea de error de `hog-lib` por orden).
+3. El camino de fallo del bucle de reinicio de `deploy.sh` (N18): necesita root y
+   un servicio que falle.
+4. La luz automática con el teclado suelto (B5) y el mapeo táctil de X11 (M12):
+   cubiertos por banco, sin hardware/X11 hoy.
+5. El rendimiento de cada perfil térmico (si `performance` termina antes un trabajo
+   pesado que `balanced`): no medido; solo se midieron temperatura y ventilador.

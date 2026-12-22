@@ -433,8 +433,8 @@ cat /etc/systemd/system/zenbook-light-monitor.service   # Check User= and %U exp
 #### Temperature thresholds not working
 **Diagnosis**:
 ```bash
-# Check CPU temperature
-cat /sys/class/thermal/thermal_zone12/temp  # Divided by 1000 = Celsius
+# Check CPU temperature (the zone number changes between boots: look it up, don't assume)
+for z in /sys/class/thermal/thermal_zone*/type; do [ "$(cat "$z")" = x86_pkg_temp ] && echo $(( $(cat "$(dirname "$z")/temp") / 1000 ))°C; done
 
 # Check current profile
 cat /sys/devices/platform/asus-nb-wmi/platform-profile/platform-profile-0/profile
@@ -442,6 +442,26 @@ cat /sys/devices/platform/asus-nb-wmi/platform-profile/platform-profile-0/profil
 # Check thermal log
 tail -20 /var/log/zenbook-thermal.log
 ```
+
+#### Fan speeds up and down every 30–40 s (profile flip-flop)
+**Problem**: `/var/log/zenbook-thermal.log` shows lines `Profile: balanced -> performance`
+and back every 30–40 s; the fan goes from 3,700 to 6,000 rpm and down again.
+
+**Cause** (fixed in round 12, N22): the monitor decided on each single reading. Under
+light, bursty load the CPU jumps 62 ↔ 96 °C from one reading to the next, and the
+thresholds (77/82 °C) sit inside that swing. On 2026-12-21 it changed the profile
+274 times in one day (105 in the first 74 minutes after a reboot).
+
+**Now** (v5): it decides on the 15 s average and a change must hold for several
+cycles (9 s to go up, 60 s to go down), with at least 60 s between changes. A few
+changes per hour is normal; one every minute is not.
+
+```bash
+grep -c 'Profile: .* -> ' /var/log/zenbook-thermal.log   # changes in the current log
+```
+
+If the log still shows the header `Thermal Monitor v4`, the machine still runs the
+old script: `sudo /home/jim/repos/asus_UX8406MA/scripts/deploy.sh`.
 
 ---
 
@@ -492,12 +512,14 @@ sudo systemctl restart zramswap
 #### Battery draining fast
 **Diagnosis**:
 ```bash
-# Check what's consuming power
-sudo powertop --auto-tune  # Temporary fix
-sudo auto-cpufreq --monitor  # Check CPU frequency
+sudo powertop                 # inspectar (no deja nada cambiado)
+tlp-stat -b                   # batería: qué aplica TLP
+sudo auto-cpufreq --monitor   # solo si lo instalaste a mano (ver nota)
 ```
 
-**Solution**: Ensure `auto-cpufreq` is running and `powersave` mode is active when idle.
+**Nota (diseño del repo)**: TLP es el **único** gestor de energía. `auto-cpufreq`
+compite con él (pisaba el EPP y los sysctl del repo, AUDIT §13) y el instalador lo
+retira; `powertop --auto-tune` también compite y solo se usa como prueba manual.
 
 ---
 
@@ -513,14 +535,50 @@ cat /var/run/reboot-required
 grep "Automatic-Reboot" /etc/apt/apt.conf.d/50unattended-upgrades
 ```
 
-**Solution**: Ensure `Unattended-Upgrade::Automatic-Reboot "true"` is set.
+**Solution (decisión del dueño, ronda 12)**: el reinicio automático va **apagado**
+(`//Unattended-Upgrade::Automatic-Reboot "false";`). Un reinicio a deshoras sin
+nadie delante puede dejar trabajo sin guardar, y a los amplificadores CS35L41 a
+veces solo los cura un apagado completo. Cuando el sistema avise de que hace falta
+reiniciar, reinicia tú: `systemctl reboot`.
 
 #### Want to disable auto-reboot temporarily
 ```bash
-# Temporary: create lock file
-sudo touch /var/run/reboot-required
-# This prevents reboot until removed
+sudo nano /etc/apt/apt.conf.d/50unattended-upgrades
+# Descomenta y deja:  Unattended-Upgrade::Automatic-Reboot "false";
 ```
+(No uses `touch /var/run/reboot-required`: ese archivo **pide** el reinicio, no lo
+bloquea. La versión anterior de esta guía lo decía al revés.)
+
+---
+
+## Mensajes nuevos (ronda 12): qué significan y qué hacer
+
+Desde la ronda 12 los servicios no se quedan mudos cuando falta algo: lo escriben
+en su diario la primera vez y luego espaciado, y siguen buscando hasta que aparece.
+
+| Mensaje (en el diario de…) | Qué pasa | Qué hacer |
+|---|---|---|
+| `adaptive-brightness: ERROR: sensor de luz … no encontrado` (zenbook-adaptive-brightness) | El sensor ALS aún no aparece en `/sys/bus/iio/devices`; el brillo no se adapta mientras tanto | Suelo aparece solo al poco. Si persiste: `ls /sys/bus/iio/devices/iio:device*/name` |
+| `adaptive-brightness: ERROR: retroiluminación principal no encontrada` | No hay panel eDP-1 ni `intel_backlight`; el servicio espera | `ls /sys/class/backlight/` y `journalctl -k -b \| grep -i -E 'i915\|xe'` |
+| `thermal-monitor: ERROR: sensor de temperatura no encontrado` (zenbook-thermal) | Sin zona `x86_pkg_temp`/`TCPU` no se cambia el perfil | `for z in /sys/class/thermal/thermal_zone*/type; do echo "$z: $(cat $z)"; done` |
+| `thermal-monitor: ERROR: no se pudo escribir el perfil` | `sudo -n tee` falló en `platform-profile` (sin regla sudo o archivo rechazado) | `zenbook-sudoers.sh --check`; probar `sudo -n true` |
+| `Profile: … -> …` cada 30–40 s en `zenbook-thermal.log` (el ventilador sube y baja) | El revisor térmico viejo (v4) decidía sobre una sola lectura, y la temperatura salta 62 ↔ 96 °C entre lecturas | Desplegar (v5 decide sobre la media de 15 s y exige que se sostenga); ver «Fan speeds up and down» en Thermal |
+| `AVISO: sensor de luz (als) no encontrado` (zenbook-kb-backlight.log) | La luz del teclado se trata como en oscuridad mientras no haya sensor | Igual que el ALS del brillo |
+| `zenbook-duo: WARNING: no se puede leer /sys/bus/usb/devices` | El demonio no confunde «no pude mirar» con «teclado quitado»; no cambia de pantalla | Suele ser transitorio al despertar |
+| `brightness-sync: ERROR (N): sin vigilar la retroiluminación principal` | El vigilante perdió de vista el panel; reintenta cada 5 s y avisa cada 5 min | `ls /sys/class/backlight/`; `command -v inotifywait` |
+| `mic-boost: impulso NO aplicado` | PipeWire no expuso el micrófono en 90 s | `pw-dump \| grep -i -A3 'Mic1__source'`; relanzar `mic-boost.sh` |
+| `ERROR: Resume: no se pudo encender la luz del teclado` (zenbook-kb-backlight.log) | El teclado no volvió por Bluetooth a tiempo, o su dispositivo (`hidraw`) no es accesible | Ver `bk.py 1; echo $?` con el teclado desprendido |
+| `Bluetooth hidraw no usable: … Permission denied` (bk.py) | El usuario no puede abrir el dispositivo HID del teclado suelto: falta la regla udev (el nodo nació antes) o no está en el grupo `input` | Volver a desplegar (re-aplica la regla a los nodos existentes); `id -nG \| grep input` |
+| `org.bluez.Error.NotAuthorized` (bk.py) | Se intentó por D-Bus, el último recurso: BlueZ reserva el servicio de teclado y no deja escribirlo. Solo sale si el camino del núcleo no funcionó | Mirar la línea anterior («Bluetooth hidraw no usable: …»): ahí está la causa |
+| `no se pudo leer el diario del kernel` (webcam-diagnose, wifi-diagnose) | Sin root no se lee `dmesg` (`kernel.dmesg_restrict=1`); el diagnóstico no da un «sin errores» de oídas | Ejecutar con `sudo` |
+| `autoremove OMITIDO: la simulación retira «linux-image-…»` (weekly-maintenance.log) | apt iba a quitar el kernel en uso o el de respaldo: no se retira nada | Nada: es la protección. Ver kernels con `dpkg -l 'linux-image-*'` |
+| `ERROR: sin bus de sesión` (oled-protect) | Se lanzó sin la sesión gráfica del usuario (p. ej. como root directo) | Lanzarlo como el usuario: `sudo -u <usuario> oled-protect.sh` |
+| `RESUMEN: N error(es) sin resolver` (zenbook-doctor.log) | Una unidad no arrancó, el mapeo táctil o los atajos no se pudieron re-aplicar, la regla de sudo no se pudo regenerar, o los amplificadores están atascados | Mirar la línea `ERROR:` justo antes en el mismo diario. Los amps solo se curan con apagado completo |
+| `mic-boost: ERROR: … quedó en channelVolumes=[…] (algo lo pisa)` | Se envió el impulso y otra cosa devolvió el volumen (p. ej. el gestor de sesión) | `pw-dump \| grep -A12 'Digital Microphone'`; el doctor vuelve a intentarlo en su pasada |
+| `Mic boost NOT applied this session` (zenbook-health-check) | El impulso del micrófono todavía no está en esta sesión | Esperar a la pasada del doctor (15 min) o `sudo systemctl start zenbook-doctor.service` |
+| `LISTO CON FALLOS` (deploy.sh) | Un servicio no se reinició o el revisador de salud marcó errores; las líneas ❌ de arriba dicen cuál | Seguir esa línea: `systemctl status <unidad>` |
+
+**Todo en una pasada**: `./scripts/test-all.sh` (hermético, sin tocar el hardware).
 
 ---
 

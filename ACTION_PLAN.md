@@ -450,50 +450,115 @@ que repetirlos en otro equipo:
 
 ## 🔧 Ronda 12 (2026-12-21) — Revisión de robustez (AUDIT §17)
 
-**Estado: revisión hecha; arreglos SIN tocar** (esperando luz verde del dueño).
-Los números remiten a la tabla 17.1 de `AUDIT_REPORT.md`.
+**Estado: EJECUTADA completa el 2026-12-21** (luz verde del dueño: «resuelve todos
+los fallos»). Los números remiten a la tabla 17.1 de `AUDIT_REPORT.md`; el detalle
+de cada arreglo y de lo hallado por el camino está en **AUDIT §17.4**.
+Verificación: `./scripts/test-all.sh` → 27 bancos, 661 comprobaciones, 0 fallos.
+
+**Pendiente del dueño**: ver el diario térmico a lo largo de un día (pocos cambios de
+perfil por hora), probar el teclado suelto (`bk.py 1` sin líneas de `hog-lib`) y dar su
+luz verde para el commit. Despliegues hechos por el dueño (21-dic): el sexto (19:59)
+llevó el revisor térmico v5; el quinto (19:17) dejó `bk.py`, `fn-lock.py`
+y el resto iguales al repo, sin nada fallido salvo `apport-autoreport` (otro
+proyecto). El cuarto (18:51) dejó la luz del teclado suelto funcionando, confirmada
+por él y comprobada como su usuario. El primero (17:32) confirmó en vivo el
+traductor v3, TLP, la regla de sudo y los amps, y destapó N16–N18; el segundo
+(18:00) dejó `mic-boost.service` bien y destapó N19; el tercero (18:08) dejó todos
+los scripts iguales al repo. Tras reiniciar (18:09): 12 servicios activos, ninguna
+unidad fallida, doctor «todo OK», impulso del micrófono aplicado y verificado; y
+bajo `sudo`, el revisador da `✅ ALL CHECKS PASSED`. Con el teclado suelto se
+destapó N20 (luz por Bluetooth), diagnosticado con `btmon` y arreglado en el repo.
+La pregunta del dueño sobre si las automatizaciones están calibradas destapó N22.
 
 ### Paso 0 — antes de tocar código
-- [ ] Commit de la ronda 10c + 11 (26 archivos), para que la historia quede limpia.
+- [x] Commit de la ronda 10c + 11 (26 archivos): `feed615`.
 
 ### Fase A — arreglos pequeños, cada uno con su prueba
-- [ ] A1 traductor: proteger la llamada a `fn-lock.py` (try/except + registro) y que
-  `run_as_session_user` no use `sudo -u` cuando ya es ese usuario.
-- [ ] A2 `install.sh`: copiar también `*.timer`.
-- [ ] A3 micrófono: esperar a que exista PipeWire (reintentos acotados) o moverlo a
-  una unidad de usuario; lo mismo para la luz nocturna (B1).
-- [ ] M1 quitar `zenbook-bt-keyboard` de la lista de `User=` de `install.sh`.
-- [ ] M2/M3 `make install` no pisa la config existente (instalar como `.dist`);
-  `zenbook-config.sh` usa su propio archivo.
-- [ ] M4 `toggle-bluetooth.sh`: comprobar el estado real tras conmutar y avisar si no
-  cambió (banco 12/12 + casos nuevos).
-- [ ] M5 `audio-calibrate.sh`: controles y nodos de PipeWire por nombre.
-- [ ] M6 `brightness-sync`: `Restart=always` y salir con error si `inotifywait` falla.
-- [ ] M9 quitar `\|\| echo "0"` tras `grep -c` (2 sitios).
-- [ ] M10 vigía: candado en carpeta escribible cuando no es root (o aviso claro).
-- [ ] B7 `uninstall.sh`: borrar el timer. B8 copiar del repo las reglas udev de
-  teclado y NPU.
+- [x] A1 traductor: protegido de punta a punta y reescrito (v3, sin `evtest`) —
+  `test-bt-mapper-robust` 30, `test-bt-mapper-ghost` 20, `test-bt-mapper-user` 5.
+- [x] A2 `install.sh`: copia también `*.timer`.
+- [x] A3 micrófono: espera a PipeWire y verifica (donde está el valor de verdad,
+  N17); lo aplica el doctor una vez por sesión — `test-mic-boost` 29. Luz nocturna
+  (B1): espera a la sesión del dueño — `test-nightlight-session` 17.
+- [x] M1 `install.sh` ya no pone `User=` en el traductor.
+- [x] M2/M3 `make install` instala la config como `.dist`; `zenbook-config.sh` usa
+  `zenbook-session.conf`.
+- [x] M4 `toggle-bluetooth.sh`: estado real, `sudo -n`, enciende el adaptador tras
+  desbloquear, error honesto — `test-toggle-bluetooth` 27.
+- [x] M5 `audio-calibrate.sh`: tarjeta, controles y nodos por nombre —
+  `test-audio-calibrate` 21.
+- [x] M6 `brightness-sync`: `Restart=always`; el vigilante re-detecta, reintenta y
+  no pierde el último cambio — `test-duo-backlight` 30.
+- [x] M9 fuera el `|| echo "0"` (arranque, WiFi y webcam) — `test-diagnose-klog` 16.
+- [x] M10 vigía: candado de usuario, sesión correcta, patrón ampliado —
+  `test-audio-amp-guard` 106.
+- [x] B7 `uninstall.sh` borra el timer. B8 reglas udev de teclado y NPU copiadas del repo.
 
 ### Fase B — robustez ante el kernel
-- [ ] M7 TLP: teclado y Bluetooth en `USB_DENYLIST` (o `USB_EXCLUDE_BT=1`). Antes,
-  prueba en vivo: desconectar el cargador 10 s y mirar `tlp-stat -u`.
-- [ ] M8 térmica / brillo adaptativo / luz del teclado: re-resolver rutas y avisar en
-  el diario si falta el sensor.
-- [ ] M11 regla de sudo de brillo con comodín de directorio.
-- [ ] M12 `setup-touch-x11.sh`: corregir el mapeo (o retirarlo a favor de
-  `config/99-touchscreen.conf`).
-- [ ] B2 `oled-protect.sh`: `idle-delay` real con el entorno de sesión, o retirarlo.
-- [ ] B3 `weekly-maintenance.sh`: sin dependencia de snapd, `disabled\|desactivado`,
-  sin `autoremove` de kernels.
-- [ ] B4 `bk.py`: validar el `gatt.write`, caché en `/run`.
-- [ ] B5 teclado Bluetooth en la retroiluminación · B9 demonio en C (error ≠
-  "quitado", revisar `fclose`) · B10 diagnóstico WiFi con `journalctl -k`.
+- [x] M7 TLP: teclado y Bluetooth en `USB_DENYLIST`, `USB_EXCLUDE_BTUSB=1`; fuera las
+  claves muertas y el WiFi en mayúsculas — `test-tlp-config` 10. (La clave real en
+  TLP 1.8 es `USB_EXCLUDE_BTUSB`; `USB_EXCLUDE_BT` no existía.)
+- [x] M8 térmica, brillo adaptativo y luz del teclado: re-resuelven rutas y avisan en
+  el diario — `test-thermal-monitor` 21, `test-adaptive-brightness-paths` 26,
+  `test-kb-backlight-bt` 21.
+- [x] M11 regla de sudo generada desde el equipo y regenerada por el doctor
+  (`zenbook-sudoers.sh`; sin comodines, que dejan escapar por enlaces) —
+  `test-zenbook-sudoers` 26.
+- [x] M12 `setup-touch-x11.sh`: mapeo corregido — `test-setup-touch-x11` 6.
+- [x] B2 `oled-protect.sh`: `idle-delay` real con entorno de sesión, `--dry-run` —
+  `test-oled-protect` 12.
+- [x] B3 `weekly-maintenance.sh`: sin snapd no muere, entiende «disabled»,
+  `--dry-run`, y guardia real del kernel de respaldo (simula antes de autoremove) —
+  `test-weekly-maintenance` 22.
+- [x] B4 `bk.py`: la orden va por D-Bus (resultado real de BlueZ); caché en la carpeta
+  del usuario, modo 600 — `test-bk` 26.
+- [x] B5 teclado Bluetooth en la luz del teclado y en el gancho de despertar —
+  `test-kb-backlight-bt` 21 · B9 demonio en C — `test-daemon` 27 · B10 diagnósticos
+  con `journalctl -k` — `test-diagnose-klog` 16.
+- [x] B11 57 sitios convertidos; SC2155 y SC2162 reactivadas en `.shellcheckrc`.
+
+### Fase D — lo que destapó el primer despliegue en vivo (21-dic, 17:32)
+- [x] N15 revisador de salud: cada ✅ prueba algo de verdad, rutas buscadas, teclado
+  por Bluetooth, dueño correcto, vigía de audio en la lista — banco nuevo
+  `test-zenbook-health-check` 49.
+- [x] N16 doctor: el resumen ya no dice «todo OK» con errores — `test-zenbook-doctor` 28.
+- [x] N17 impulso del micrófono: comprobado en `info.params.Props` y por valor —
+  `test-mic-boost` 29; verificado en vivo (`channelVolumes=[10.0, 10.0]`).
+- [x] N18 `deploy.sh`: lista los reinicios fallidos, enseña los ❌/⚠️ y cierra con
+  «LISTO CON FALLOS» (en vivo: el camino normal y los ⚠️; el de fallo, cuando toque).
+- [x] N19 el salto a usuario conserva el contexto de sesión (era un ⚠️ falso de
+  Mutter en cada despliegue) — `test-zenbook-health-check` 49; lo mismo en
+  `audio-calibrate.sh` — `test-audio-calibrate` 21. Verificado en vivo bajo sudo.
+- [x] N20 luz del teclado por Bluetooth: la orden va por el núcleo (hidraw) con
+  lectura de vuelta; la regla udev casa con el HID Bluetooth; `fn-lock.py` para en
+  la instancia de teclas, elegida por su grupo — `test-bk` 48, banco nuevo
+  `test-fn-lock-bt` 17. Verificado en vivo con el teclado suelto (como root con la
+  traza, y como usuario tras el cuarto despliegue).
+- [x] N21 dos bancos de la luz leían la marca REAL de ciclo manual del equipo → ahora
+  la llevan a su carpeta temporal (probado con el reloj fingido).
+- [x] N22 revisor térmico: decidía sobre UNA lectura y la temperatura salta 62 ↔ 96 °C
+  entre lecturas → v5 decide sobre la media de 15 s y exige que se sostenga (subir
+  9 s, bajar 60 s), histéresis de 10 °C y mínimo de 60 s entre cambios —
+  `test-thermal-monitor` 32. Probado sobre una traza real del equipo. Desplegado a
+  las 19:59:56 (rótulo v5 a las 20:00:02).
 
 ### Fase C — mejoras y decisiones
-- [ ] Traductor sin `evtest` (leer `/dev/input` directo).
-- [ ] Vigía: patrón ampliado y/o prueba tras cada despertar; sesión correcta.
-- [ ] Traductor: registrar código y pulsada/soltada de las teclas ignoradas.
-- [ ] Doctor: archivo "lo apagué a propósito".
-- [ ] `intel_backlight` dinámico.
-- [ ] Decisión: plantilla de reinicio automático a las 02:00 (recomendado: apagada).
-- [ ] Decisión: `autoremove` semanal del kernel de respaldo.
+- [x] Traductor sin `evtest` (lee `/dev/input` directo).
+- [x] Vigía: patrón ampliado; sesión correcta.
+- [x] Traductor: registra código y pulsada/soltada de cada tecla ignorada.
+- [x] Doctor: `/etc/zenbook-duo/doctor-ignore` («lo apagué a propósito»).
+- [x] `intel_backlight` dinámica en `duo`, brillo adaptativo y demonio.
+- [x] Decisión: plantilla de reinicio automático **apagada** (`config/50unattended-upgrades`).
+- [x] Decisión: `autoremove` semanal no retira el kernel en uso ni el de respaldo.
+
+### Siguiente ronda (propuesta, sin fecha)
+1. A lo largo de un día con el v5: el diario muestra unos pocos cambios de perfil por
+   hora (antes, uno por minuto en cuanto había rachas). Y con el teclado suelto,
+   `bk.py 1` no deja ninguna línea de error de `hog-lib` en el diario de Bluetooth.
+2. Medir con cronómetro un trabajo pesado en `balanced` y en `performance`: si no se
+   nota la diferencia, subir `PERF_TEMP` a 88000 en `thermal-monitor.sh` y el equipo
+   pasa más tiempo fresco y callado. Decisión del dueño.
+3. Limpieza física del equipo (polvo en el disipador, pasta): en reposo marca 62–65 °C
+   con el ventilador a 3.700 rpm; no se arregla desde el software.
+4. Decisiones que siguen siendo del dueño: hibernación (no viable hoy), doble camino
+   F7/F10/F11 (traductor + atajos de GNOME), prueba de TLP con el cargador desconectado.

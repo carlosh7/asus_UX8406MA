@@ -1,115 +1,182 @@
 # Project Structure
 
-> Generado automáticamente desde el árbol real (ago-2026). No editar a mano.
+> Generado automáticamente desde el árbol real: no editar a mano. Al mover,
+> añadir o retirar archivos, ejecutar `python3 scripts/gen-structure.py`.
 
 ```
 asus_UX8406MA/
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.yml
+│   │   └── feature_request.yml
+│   └── workflows/
+│       └── lint.yml
+├── config/
+│   ├── easyeffects/
+│   │   └── output/
+│   │       ├── ZenbookDuo-Spatial.json
+│   │       └── ZenbookDuo.json
+│   ├── logrotate/
+│   │   └── zenbook-duo.conf
+│   ├── modprobe/
+│   │   └── xe-gpu-optimize.conf
+│   ├── ssh/
+│   │   └── 99-hardened.conf
+│   ├── sysctl/
+│   │   └── 99-performance.conf
+│   ├── tlp/
+│   │   └── 01-zenbook.conf
+│   ├── udev/
+│   │   ├── 50-usb-power-management.rules
+│   │   ├── 99-zenbook-duo-amp.rules
+│   │   ├── 99-zenbook-keyboard-bt.rules
+│   │   ├── 99-zenbook-keyboard.rules
+│   │   ├── 99-zenbook-npu.rules
+│   │   └── 99-zenbook-usb-net.rules
+│   ├── 50unattended-upgrades
+│   └── 99-touchscreen.conf
+├── daemon/
+│   ├── conf/
+│   │   └── zenbook-duo.conf
+│   ├── src/
+│   │   ├── main.c
+│   │   └── zenbook-sendkey.c
+│   └── Makefile
+├── docs/
+│   ├── gpu-experiment-psr-data.csv
+│   ├── GPU-EXPERIMENT-PSR.md
+│   ├── HARDWARE.md
+│   ├── INSTALL.md
+│   ├── SWEEP-2026-12-21.md
+│   ├── SYSTEM-HARDENING.md
+│   ├── THERMAL-STRESS-RESULTS.md
+│   ├── thermal-trace-2026-12-21.csv
+│   ├── TROUBLESHOOTING.md
+│   └── USAGE.md
+├── install/
+│   ├── install.sh
+│   └── uninstall.sh
+├── scripts/
+│   ├── adaptive-brightness.sh
+│   ├── amp-enable.sh
+│   ├── audio-amp-guard.sh
+│   ├── audio-calibrate.sh
+│   ├── audio-diagnose.sh
+│   ├── auto-display.sh
+│   ├── bk.py
+│   ├── bt-keyboard-mapper.py
+│   ├── deploy.sh
+│   ├── disk-monitor.sh
+│   ├── duo
+│   ├── firmware-check.sh
+│   ├── fn-lock.py
+│   ├── fn-lock.sh
+│   ├── fnlock-toggle.sh
+│   ├── gen-structure.py
+│   ├── kb-backlight-unified.sh
+│   ├── kb-light-cycle.sh
+│   ├── mic-boost.sh
+│   ├── nightlight.sh
+│   ├── oled-protect.sh
+│   ├── resume-audio-repair.sh
+│   ├── resume-display.sh
+│   ├── setup-displays.sh
+│   ├── setup-hotkeys.sh
+│   ├── setup-touch-wayland.sh
+│   ├── setup-touch-x11.sh
+│   ├── ssd-health.sh
+│   ├── start.sh
+│   ├── suspend-backlight.sh
+│   ├── system-health.sh
+│   ├── test-adaptive-brightness-paths.sh
+│   ├── test-adaptive-brightness.sh
+│   ├── test-all.sh
+│   ├── test-audio-amp-guard.sh
+│   ├── test-audio-calibrate.sh
+│   ├── test-bk.sh
+│   ├── test-bt-mapper-ghost.sh
+│   ├── test-bt-mapper-robust.sh
+│   ├── test-bt-mapper-user.sh
+│   ├── test-daemon.sh
+│   ├── test-diagnose-klog.sh
+│   ├── test-duo-backlight.sh
+│   ├── test-fn-lock-bt.sh
+│   ├── test-kb-backlight-bt.sh
+│   ├── test-kb-backlight.sh
+│   ├── test-mic-boost.sh
+│   ├── test-nightlight-session.sh
+│   ├── test-oled-protect.sh
+│   ├── test-resume-audio.sh
+│   ├── test-resume-display.sh
+│   ├── test-setup-touch-x11.sh
+│   ├── test-thermal-monitor.sh
+│   ├── test-tlp-config.sh
+│   ├── test-toggle-bluetooth.sh
+│   ├── test-weekly-maintenance.sh
+│   ├── test-zenbook-doctor.sh
+│   ├── test-zenbook-health-check.sh
+│   ├── test-zenbook-sudoers.sh
+│   ├── test_hardware.sh
+│   ├── thermal-monitor.sh
+│   ├── thermal-stress-test.sh
+│   ├── toggle-bluetooth.sh
+│   ├── touch-remap.sh
+│   ├── wayland-display-mgr.py
+│   ├── webcam-diagnose.sh
+│   ├── webcam-optimize.sh
+│   ├── webcam-privacy.sh
+│   ├── weekly-maintenance.sh
+│   ├── wifi-diagnose.sh
+│   ├── zenbook-boot-test.sh
+│   ├── zenbook-config.sh
+│   ├── zenbook-doctor.sh
+│   ├── zenbook-health-check.sh
+│   ├── zenbook-sudoers.sh
+│   ├── zenbook-usb-net-on.sh
+│   └── zzz-keyboard-light
+├── systemd/
+│   ├── battery-limit.service
+│   ├── brightness-sync.service
+│   ├── mic-boost.service
+│   ├── zenbook-adaptive-brightness.service
+│   ├── zenbook-audio-guard.service
+│   ├── zenbook-auto-display.service
+│   ├── zenbook-bt-keyboard.service
+│   ├── zenbook-config.service
+│   ├── zenbook-doctor.service
+│   ├── zenbook-doctor.timer
+│   ├── zenbook-duo.service
+│   ├── zenbook-light-monitor.service
+│   ├── zenbook-nightlight.service
+│   ├── zenbook-presleep-light.service
+│   ├── zenbook-resume-audio.service
+│   ├── zenbook-resume-display.service
+│   ├── zenbook-suspend-backlight.service
+│   └── zenbook-thermal.service
+├── .gitignore
+├── .shellcheckrc
 ├── ACTION_PLAN.md
 ├── AGENTS.md
 ├── AUDIT_REPORT.md
-├── config/50unattended-upgrades
-├── config/99-touchscreen.conf
-├── config/easyeffects/output/ZenbookDuo.json
-├── config/easyeffects/output/ZenbookDuo-Spatial.json
-├── config/logrotate/zenbook-duo.conf
-├── config/modprobe/xe-gpu-optimize.conf
-├── config/ssh/99-hardened.conf
-├── config/sysctl/99-performance.conf
-├── config/tlp/01-zenbook.conf
-├── config/udev/50-usb-power-management.rules
-├── config/udev/99-zenbook-duo-amp.rules
-├── daemon/conf/zenbook-duo.conf
-├── daemon/Makefile
-├── daemon/src/main.c
-├── daemon/src/main.o
-├── daemon/zenbook-duo
-├── docs/HARDWARE.md
-├── docs/INSTALL.md
-├── docs/SYSTEM-HARDENING.md
-├── docs/THERMAL-STRESS-RESULTS.md
-├── docs/TROUBLESHOOTING.md
-├── docs/USAGE.md
-├── .github/ISSUE_TEMPLATE/bug_report.yml
-├── .github/ISSUE_TEMPLATE/feature_request.yml
-├── .github/workflows/lint.yml
-├── .gitignore
-├── install/install.sh
 ├── INSTALL.md
-├── install/uninstall.sh
 ├── LICENSE
 ├── README.md
-├── scripts/adaptive-brightness.sh
-├── scripts/amp-enable.sh
-├── scripts/audio-calibrate.sh
-├── scripts/audio-diagnose.sh
-├── scripts/audio-amp-guard.sh
-├── scripts/auto-display.sh
-├── scripts/bk.py
-├── scripts/bt-keyboard-mapper.py
-├── scripts/disk-monitor.sh
-├── scripts/duo
-├── scripts/firmware-check.sh
-├── scripts/fn-lock.py
-├── scripts/fn-lock.sh
-├── scripts/kb-backlight-unified.sh
-├── scripts/kb-light-cycle.sh
-├── scripts/mic-boost.sh
-├── scripts/nightlight.sh
-├── scripts/oled-protect.sh
-├── scripts/resume-audio-repair.sh
-├── scripts/resume-display.sh
-├── scripts/setup-displays.sh
-├── scripts/setup-hotkeys.sh
-├── scripts/setup-touch-wayland.sh
-├── scripts/setup-touch-x11.sh
-├── scripts/ssd-health.sh
-├── scripts/start.sh
-├── scripts/suspend-backlight.sh
-├── scripts/system-health.sh
-├── scripts/test-adaptive-brightness.sh
-├── scripts/test-audio-amp-guard.sh
-├── scripts/test-bt-mapper-ghost.sh
-├── scripts/test-bt-mapper-user.sh
-├── scripts/test-kb-backlight.sh
-├── scripts/test-resume-audio.sh
-├── scripts/test-resume-display.sh
-├── scripts/test-toggle-bluetooth.sh
-├── scripts/test_hardware.sh
-├── scripts/thermal-monitor.sh
-├── scripts/thermal-stress-test.sh
-├── scripts/toggle-bluetooth.sh
-├── scripts/touch-remap.sh
-├── scripts/wayland-display-mgr.py
-├── scripts/webcam-diagnose.sh
-├── scripts/webcam-optimize.sh
-├── scripts/webcam-privacy.sh
-├── scripts/weekly-maintenance.sh
-├── scripts/wifi-diagnose.sh
-├── scripts/zenbook-boot-test.sh
-├── scripts/zenbook-config.sh
-├── scripts/zenbook-doctor.sh
-├── scripts/zenbook-health-check.sh
-├── scripts/zzz-keyboard-light
-├── .shellcheckrc
+├── SNAPSHOT_PRE_APAGADO.txt
 ├── SPEC.md
 ├── STRUCTURE.md
-├── systemd/battery-limit.service
-├── systemd/brightness-sync.service
-├── systemd/mic-boost.service
-├── systemd/zenbook-adaptive-brightness.service
-├── systemd/zenbook-audio-guard.service
-├── systemd/zenbook-auto-display.service
-├── systemd/zenbook-bt-keyboard.service
-├── systemd/zenbook-config.service
-├── systemd/zenbook-doctor.service
-├── systemd/zenbook-doctor.timer
-├── systemd/zenbook-duo.service
-├── systemd/zenbook-light-monitor.service
-├── systemd/zenbook-nightlight.service
-├── systemd/zenbook-presleep-light.service
-├── systemd/zenbook-resume-audio.service   (retirado en ronda 11; se conserva para rollback)
-├── systemd/zenbook-resume-display.service
-├── systemd/zenbook-suspend-backlight.service
-├── systemd/zenbook-thermal.service
-├── USAGE.md
+└── USAGE.md
 ```
+
+## Qué queda fuera del árbol y por qué
+
+- `.git/`, `.video_agent/`: no son parte del proyecto.
+- `daemon/src/*.o`, `daemon/zenbook-duo`, `daemon/zenbook-sendkey`: productos de
+  `make -C daemon` (los crea `deploy.sh`; no se versionan).
+- `systemd/zenbook-resume-audio.service`: retirado en la ronda 11; se conserva para
+  rollback y **no** se instala.
+
+## Los bancos de pruebas (`scripts/test-*.sh`)
+
+Son herméticos: simulan sysfs, systemd, Bluetooth y PipeWire con dobles, se ejecutan
+como usuario normal y no tocan el hardware. `scripts/test-all.sh` los pasa todos
+juntos y sale con error si uno falla.
