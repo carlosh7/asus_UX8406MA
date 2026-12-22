@@ -44,7 +44,7 @@ sudo ./install/install.sh
 - Instala programas necesarios (drivers de USB, sensores de luz, etc.).
 - Configura el sistema para que el brillo se sincronice solo.
 - Instala el "demonio" (un programa que corre de fondo) para detectar el teclado.
-- **Descarga automáticamente la última versión** de los drivers (NPU, Level Zero).
+- El driver de la NPU de Intel **no** se instala salvo que pases `--with-npu` al instalador. No hace falta para nada de lo demás.
 - **Inicia todos los servicios** sin necesidad de reiniciar primero.
 - **Verifica todo al final** ejecutando `zenbook-health-check.sh` y mostrando el resultado.
 
@@ -60,11 +60,19 @@ Debes ver `✅ ALL CHECKS PASSED` si todo quedó bien.
 
 ## 🛠️ Paso 6: Configurar los Atajos de Teclado (Opcional pero recomendado)
 
-Para que las teclas F1-F12 funcionen como teclas de función normales y puedas usar `Super (Windows) + Fx` para el volumen/brillo, ejecuta:
+El instalador ya configuró las teclas del teclado (`setup-hotkeys.sh`): funcionan directas, sin `Super`.
 
-```bash
-setup-hotkeys.sh
-```
+| Tecla | Hace |
+|---|---|
+| `F1` · `F2` · `F3` | Silencio · bajar · subir el volumen |
+| `F4` | Luz del teclado |
+| `F5` · `F6` | Brillo de la pantalla |
+| `F7` | Cambiar entre una y dos pantallas |
+| `F9` | Silenciar el micrófono |
+| `F10` · `F11` | Bluetooth · luz nocturna |
+| `Super` + `Esc` | Alternar entre teclas multimedia y teclas `F1`–`F12` |
+
+Funcionan igual con el teclado acoplado (USB) y suelto (Bluetooth). Si alguna no responde, vuelve a ejecutar `setup-hotkeys.sh` como tu usuario (sin `sudo`).
 
 ## 🛠️ Paso 7: Reiniciar
 
@@ -82,6 +90,6 @@ zenbook-health-check.sh
 
 1.  **Segunda Pantalla**: Al despegar el teclado físico, la pantalla inferior debería encenderse sola. Al ponerlo encima, debería apagarse.
 2.  **Brillo**: Si cambias el brillo de la pantalla principal, la de abajo debería cambiar igual.
-3.  **Teclado**: Prueba presionar `Super (Windows) + F3`. Debería subir el volumen.
+3.  **Teclado**: Prueba presionar `F3`. Debería subir el volumen.
 
 ¡Felicidades! Ya tienes tu Zenbook Duo optimizada para Linux.

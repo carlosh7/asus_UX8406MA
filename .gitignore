@@ -15,3 +15,6 @@ __pycache__/
 /tmp/
 .vscode/
 zenbook-duo
+# carpetas de herramientas locales que nunca van al repo
+.video_agent/
+.ruff_cache/
