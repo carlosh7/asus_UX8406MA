@@ -450,14 +450,16 @@ que repetirlos en otro equipo:
 
 ## 🔧 Ronda 12 (2026-12-21) — Revisión de robustez (AUDIT §17)
 
-**Estado: EJECUTADA completa el 2026-12-21** (luz verde del dueño: «resuelve todos
-los fallos»). Los números remiten a la tabla 17.1 de `AUDIT_REPORT.md`; el detalle
+**Estado: EJECUTADA completa, desplegada, commiteada y publicada el 2026-12-21**
+(luz verde del dueño: «resuelve todos los fallos»; commits `f97ee91`, `730d7c1`,
+`95ee05e` y `f866e94`, ya en `main` de GitHub junto con la ronda 11). Los números
+remiten a la tabla 17.1 de `AUDIT_REPORT.md`; el detalle
 de cada arreglo y de lo hallado por el camino está en **AUDIT §17.4**.
 Verificación: `./scripts/test-all.sh` → 27 bancos, 661 comprobaciones, 0 fallos.
 
 **Pendiente del dueño**: ver el diario térmico a lo largo de un día (pocos cambios de
-perfil por hora), probar el teclado suelto (`bk.py 1` sin líneas de `hog-lib`) y dar su
-luz verde para el commit. Despliegues hechos por el dueño (21-dic): el sexto (19:59)
+perfil por hora) y probar el teclado suelto (`bk.py 1` sin líneas de `hog-lib`).
+Despliegues hechos por el dueño (21-dic): el sexto (19:59)
 llevó el revisor térmico v5; el quinto (19:17) dejó `bk.py`, `fn-lock.py`
 y el resto iguales al repo, sin nada fallido salvo `apport-autoreport` (otro
 proyecto). El cuarto (18:51) dejó la luz del teclado suelto funcionando, confirmada
